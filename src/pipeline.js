@@ -30,7 +30,9 @@ setInterval(() => {
 /**
  * Reserve one translation from the user's quota (throws 402 when used up), then queue the job.
  * @param {object} user
- * @param {{url: string, targetLanguage: string, sourceLanguage: string|null}} input
+ * @param {{url: string|null, targetLanguage: string, sourceLanguage: string|null, from?: object}} input
+ *   `from` translates an earlier job's transcript into another language instead of
+ *   processing the video again: { jobId, video, durationSec, segments }.
  * @param {{onStatus?: (status: string, info?: object) => void, onProgress?: (progress: object) => void, signal?: AbortSignal}} hooks
  *   onStatus fires when a stage starts. onProgress reports movement within it:
  *   { stage, fraction?: number|null, detail?: string, warning?: string }.
@@ -38,7 +40,11 @@ setInterval(() => {
  */
 export async function createJob(user, input, { onStatus = () => {}, onProgress = () => {}, signal } = {}) {
   const id = crypto.randomUUID();
-  const { planName, maxVideoSec, historyDays } = await reserveJob(user.id, id, { url: input.url, targetLanguage: input.targetLanguage });
+  const { planName, maxVideoSec, historyDays } = await reserveJob(user.id, id, {
+    url: input.url,
+    targetLanguage: input.targetLanguage,
+    ...(input.from && { fromJob: input.from.jobId }),
+  });
   const limits = [maxVideoSec, config.maxDurationSec].filter(Boolean);
 
   let resolve, reject;
@@ -70,7 +76,7 @@ function pump() {
 
 async function runJob(job) {
   const dir = path.join(config.tmpDir, job.id);
-  const { url, targetLanguage, sourceLanguage } = job.input;
+  const { url, targetLanguage, sourceLanguage, from } = job.input;
   const { signal } = job;
   let stage = "queued";
   const step = async (status, meta = {}) => {
@@ -85,31 +91,43 @@ async function runJob(job) {
   };
 
   try {
-    await step("fetching_info");
-    const video = await getVideoInfo(url, signal);
-    checkLength(job, video.durationSec);
+    let video, description, transcript;
+    if (from) {
+      // Another language for an earlier job's transcript: only the translation runs again.
+      video = { ...from.video };
+      checkLength(job, from.durationSec);
+      transcript = { language: sourceLanguage, segments: from.segments };
+      await step("translating", { video, duration_sec: from.durationSec });
+    } else {
+      await step("fetching_info");
+      // The description only helps the translator; it isn't stored with the job.
+      ({ description, ...video } = await getVideoInfo(url, signal));
+      checkLength(job, video.durationSec);
 
-    await step("downloading", { video });
-    const media = await downloadMedia(url, dir, signal, onProgress);
+      await step("downloading", { video });
+      const media = await downloadMedia(url, dir, signal, onProgress);
 
-    await step("extracting_audio");
-    const mediaSec = video.durationSec ?? (await getDuration(media).catch(() => 0));
-    const audio = await extractAudio(media, dir, signal, { durationSec: mediaSec, onProgress });
-    await fs.rm(media, { force: true });
-    const audioSec = await getDuration(audio);
-    // Some sites don't report a duration up front; use the audio's length instead.
-    video.durationSec ??= audioSec;
-    checkLength(job, video.durationSec);
+      await step("extracting_audio");
+      const mediaSec = video.durationSec ?? (await getDuration(media).catch(() => 0));
+      const audio = await extractAudio(media, dir, signal, { durationSec: mediaSec, onProgress });
+      await fs.rm(media, { force: true });
+      const audioSec = await getDuration(audio);
+      // Some sites don't report a duration up front; use the audio's length instead.
+      video.durationSec ??= audioSec;
+      checkLength(job, video.durationSec);
 
-    await step("transcribing", { video, duration_sec: video.durationSec });
-    const { maxUploadBytes, maxChunkSec } = config.transcription;
-    const chunks = await splitForUpload(audio, dir, maxUploadBytes, audioSec, signal, { maxSec: maxChunkSec });
-    const transcript = await transcribe(chunks, { language: sourceLanguage ?? undefined, signal, onProgress });
+      await step("transcribing", { video, duration_sec: video.durationSec });
+      const { maxUploadBytes, maxChunkSec } = config.transcription;
+      const chunks = await splitForUpload(audio, dir, maxUploadBytes, audioSec, signal, { maxSec: maxChunkSec });
+      transcript = await transcribe(chunks, { language: sourceLanguage ?? undefined, signal, onProgress });
 
-    await step("translating");
+      await step("translating");
+    }
+
     const segments = await translateSegments(transcript.segments, {
       targetLanguage,
       sourceLanguage: sourceLanguage ?? transcript.language ?? undefined,
+      video: { title: video.title, uploader: video.uploader, description },
       signal,
       onProgress,
     });

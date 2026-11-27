@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { config } from "./config.js";
 import { validateVideoUrl } from "./lib/validateUrl.js";
+import { readSegments } from "./lib/transcript.js";
 import { run } from "./lib/exec.js";
 import { createJob } from "./pipeline.js";
 import { FORMATS } from "./lib/subtitles.js";
@@ -19,7 +20,11 @@ import { runHealthChecks } from "./health.js";
 const app = express();
 // Billing first: the Stripe webhook must see the raw, unparsed body.
 app.use(billingRouter);
-app.use(express.json({ limit: "16kb" }));
+// A re-translation sends a whole transcript, so that route reads its own body,
+// with a larger limit, once the user is signed in.
+const RETRANSLATE_PATH = /^\/api\/jobs\/[^/]+\/retranslate$/;
+const json = express.json({ limit: "16kb" });
+app.use((req, res, next) => (RETRANSLATE_PATH.test(req.path) ? next() : json(req, res, next)));
 const here = path.dirname(fileURLToPath(import.meta.url));
 app.use(express.static(path.join(here, "..", "public")));
 // The browser builds subtitle files with the same code the server uses.
@@ -40,6 +45,8 @@ app.get("/api/me", requireUser, async (req, res) => {
 });
 
 const TRACKS = new Set(["translation", "original", "bilingual"]);
+const TARGET_LANGUAGE_ERROR = "`targetLanguage` must be a short string, e.g. \"English\"";
+const isLanguageName = (value) => typeof value === "string" && value.length > 0 && value.length <= 50;
 
 function fileName(result, ext, track) {
   const base = (result.video?.title ?? "video").normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "video";
@@ -61,20 +68,50 @@ function fileName(result, ext, track) {
 app.post("/api/jobs", requireUser, async (req, res) => {
   const { url, targetLanguage = "English", sourceLanguage } = req.body ?? {};
   if (!url) return res.status(400).json({ error: "`url` is required" });
-  if (typeof targetLanguage !== "string" || targetLanguage.length > 50) {
-    return res.status(400).json({ error: "`targetLanguage` must be a short string, e.g. \"English\"" });
-  }
+  if (!isLanguageName(targetLanguage)) return res.status(400).json({ error: TARGET_LANGUAGE_ERROR });
   if (sourceLanguage != null && !/^[a-z]{2}$/i.test(sourceLanguage)) {
     return res.status(400).json({ error: "`sourceLanguage` must be an ISO-639-1 code, e.g. \"es\"" });
   }
+  const mode = resultMode(req);
+  const safeUrl = await validateVideoUrl(url);
+  await sendJob(req, res, mode, { url: safeUrl, targetLanguage, sourceLanguage: sourceLanguage?.toLowerCase() ?? null });
+});
+
+/**
+ * POST /api/jobs/:id/retranslate
+ * body: { targetLanguage, sourceLanguage?, segments: [{ start, end, text, speaker? }] }
+ *
+ * Translates an earlier job's transcript into another language, without
+ * downloading or transcribing the video again. Transcripts aren't stored on
+ * every plan, so the client sends back the segments it got (`text` is the
+ * original). They must fit the earlier job's video length. Answers like
+ * POST /api/jobs and uses one translation from the monthly quota.
+ */
+app.post("/api/jobs/:id/retranslate", requireUser, express.json({ limit: "2mb" }), async (req, res) => {
+  const { targetLanguage, sourceLanguage = null, segments } = req.body ?? {};
+  if (!isLanguageName(targetLanguage)) return res.status(400).json({ error: TARGET_LANGUAGE_ERROR });
+  if (sourceLanguage != null && !isLanguageName(sourceLanguage)) {
+    return res.status(400).json({ error: "`sourceLanguage` must be a short string, e.g. \"es\" or \"spanish\"" });
+  }
+  const mode = resultMode(req);
+  const job = /^[0-9a-f-]{36}$/i.test(req.params.id) && (await getJobForUser(req.params.id, req.user.id));
+  if (!job || job.status !== "done") return res.status(404).json({ error: "No finished job with this id" });
+  const from = { jobId: job.id, video: job.video, durationSec: job.duration_sec, segments: readSegments(segments, job.duration_sec) };
+  await sendJob(req, res, mode, { url: job.input?.url ?? null, targetLanguage, sourceLanguage, from });
+});
+
+/** How the result goes back: a ?format= subtitle download, Server-Sent Events, or JSON. */
+function resultMode(req) {
   const format = req.query.format ? String(req.query.format) : null;
   const track = String(req.query.track ?? "translation");
-  if (format && !FORMATS[format]) return res.status(400).json({ error: "`format` must be srt, vtt or txt" });
-  if (!TRACKS.has(track)) return res.status(400).json({ error: "`track` must be translation, original or bilingual" });
-  const sse = !format && (req.get("accept") ?? "").includes("text/event-stream");
+  const invalid = (message) => Object.assign(new Error(message), { status: 400 });
+  if (format && !FORMATS[format]) throw invalid("`format` must be srt, vtt or txt");
+  if (!TRACKS.has(track)) throw invalid("`track` must be translation, original or bilingual");
+  return { format, track, sse: !format && (req.get("accept") ?? "").includes("text/event-stream") };
+}
 
-  const safeUrl = await validateVideoUrl(url);
-
+/** Start a job and send its result back on this request, the way `mode` says. */
+async function sendJob(req, res, { format, track, sse }, input) {
   // Cancel the job (and refund it) if the client goes away before the result is sent.
   const abort = new AbortController();
   res.on("close", () => {
@@ -90,7 +127,7 @@ app.post("/api/jobs", requireUser, async (req, res) => {
   };
   const { id, result } = await createJob(
     req.user,
-    { url: safeUrl, targetLanguage, sourceLanguage: sourceLanguage?.toLowerCase() ?? null },
+    input,
     {
       signal: abort.signal,
       onStatus: (status, meta) => sse && send("status", { status, video: meta?.video }),
@@ -135,7 +172,7 @@ app.post("/api/jobs", requireUser, async (req, res) => {
     return res.send(f.render(out.segments, track));
   }
   res.json({ ...out, usage: await getUsage(req.user.id) });
-});
+}
 
 app.get("/api/jobs", requireUser, async (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));

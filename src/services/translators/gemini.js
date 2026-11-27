@@ -1,7 +1,9 @@
 import OpenAI from "openai";
 import { config } from "../../config.js";
 import { callWithRetry } from "../../lib/apiRetry.js";
-import { buildUserPrompt, countTranslations, OUTPUT_SCHEMA, parseTranslations, SYSTEM_PROMPT } from "./shared.js";
+import {
+  buildNotesPrompt, buildUserPrompt, countTranslations, NOTES_PROMPT, NOTES_SCHEMA, OUTPUT_SCHEMA, parseNotes, parseTranslations, SYSTEM_PROMPT,
+} from "./shared.js";
 
 // Gemini is called through Google's OpenAI-compatible endpoint.
 const BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
@@ -17,7 +19,8 @@ function getClient() {
 // Fewer than Claude, to stay under Gemini's rate limits.
 export const parallelRequests = 2;
 
-async function request(chunk, context, opts) {
+/** One streamed request whose reply follows `schema`. Returns the reply's text. */
+async function request({ system, user, name, schema }, opts) {
   const { model, effort } = config.translation;
   const { content, finish, refused } = await callWithRetry(
     async ({ signal, alive }) => {
@@ -25,10 +28,10 @@ async function request(chunk, context, opts) {
         {
           model,
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: buildUserPrompt(chunk, context, opts) },
+            { role: "system", content: system },
+            { role: "user", content: user },
           ],
-          response_format: { type: "json_schema", json_schema: { name: "translations", strict: true, schema: OUTPUT_SCHEMA } },
+          response_format: { type: "json_schema", json_schema: { name, strict: true, schema } },
           ...(effort ? { reasoning_effort: effort } : {}),
           stream: true,
         },
@@ -41,7 +44,7 @@ async function request(chunk, context, opts) {
         out.content += choice?.delta?.content ?? "";
         out.finish = choice?.finish_reason || out.finish;
         out.refused ||= Boolean(choice?.delta?.refusal);
-        opts.onPartial?.(countTranslations(out.content));
+        opts.onText?.(out.content);
       }
       signal.throwIfAborted(); // an aborted stream ends quietly instead of throwing
       return out;
@@ -54,18 +57,30 @@ async function request(chunk, context, opts) {
   return content;
 }
 
-/** `opts.onPartial(count)` and `opts.onRetry(message)` report progress while a request runs. */
-export async function translateChunk(chunk, context, opts) {
-  // Unusable output (empty, or not the requested JSON) gets one more try.
+/** Unusable output (empty, or not the requested JSON) gets one more try. */
+async function requestParsed(task, parse, opts) {
   try {
-    return parseTranslations(await request(chunk, context, opts));
+    return parse(await request(task, opts));
   } catch (err) {
     if (!(err instanceof SyntaxError || err instanceof TypeError)) throw err;
   }
-  const content = await request(chunk, context, opts);
+  const content = await request(task, opts);
   try {
-    return parseTranslations(content);
+    return parse(content);
   } catch {
     throw new Error("Gemini returned an unreadable translation");
   }
+}
+
+/** `opts.onPartial(count)` and `opts.onRetry(message)` report progress while a request runs. */
+export async function translateChunk(chunk, context, opts) {
+  const task = { system: SYSTEM_PROMPT, user: buildUserPrompt(chunk, context, opts), name: "translations", schema: OUTPUT_SCHEMA };
+  const onText = (content) => opts.onPartial?.(countTranslations(content));
+  return requestParsed(task, parseTranslations, { ...opts, onText });
+}
+
+/** Notes on the whole transcript, shared by every part of a long video. */
+export async function writeNotes(segments, opts) {
+  const task = { system: NOTES_PROMPT, user: buildNotesPrompt(segments, opts), name: "notes", schema: NOTES_SCHEMA };
+  return requestParsed(task, parseNotes, opts);
 }

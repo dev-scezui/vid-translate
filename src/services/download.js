@@ -30,7 +30,7 @@ function baseArgs() {
   return args;
 }
 
-/** Fetch metadata without downloading (title, duration, platform). */
+/** Fetch metadata without downloading (title, duration, platform, description). */
 export async function getVideoInfo(url, signal) {
   const out = await run(config.ytDlpPath, [...baseArgs(), "--dump-single-json", url], { timeoutMs: 2 * 60 * 1000, signal });
   const info = JSON.parse(out);
@@ -41,6 +41,7 @@ export async function getVideoInfo(url, signal) {
     platform: info.extractor_key ?? info.extractor ?? null,
     durationSec: info.duration ?? null,
     webpageUrl: info.webpage_url ?? url,
+    description: info.description ?? null,
   };
 }
 

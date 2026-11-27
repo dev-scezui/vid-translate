@@ -123,6 +123,8 @@
   .warn { color:var(--warn); font-size:.875rem; overflow-wrap:anywhere; }
 
   /* ---- Result ---------------------------------------------------------- */
+  #out { display:grid; gap:1rem; }
+  #out > :empty { display:none; } /* a slot whose job was refused before it started */
   .result { padding:0; overflow:clip; }
   .toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.75rem; padding:.875rem 1.25rem; border-bottom:1px solid var(--line); }
   .segmented { display:flex; flex-wrap:wrap; gap:2px; margin:0; padding:3px; border:0; border-radius:calc(var(--radius-sm) + 3px); background:var(--track); }
@@ -140,6 +142,9 @@
   .lines li:hover { background:var(--sunken); }
   .lines time { color:var(--muted); font:400 .8125rem/2.15 var(--mono); font-variant-numeric:tabular-nums; }
   .lines .orig { color:var(--muted); font-size:.9375rem; margin-bottom:.15rem; }
+  .again { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem .75rem; padding:.875rem 1.25rem; border-top:1px solid var(--line); }
+  .again .field { flex:0 1 14rem; }
+  .again .hint { flex:1 1 12rem; margin:0; color:var(--muted); font-size:.875rem; }
   .note { margin:0; padding:.75rem 1.25rem; border-top:1px solid var(--line); background:var(--sunken); color:var(--muted); font-size:.875rem; }
 
   /* ---- History --------------------------------------------------------- */
@@ -462,8 +467,7 @@ const labels = { queued:"Waiting in queue", fetching_info:"Reading link", downlo
 const SILENT_AFTER = 20, UNCHANGED_AFTER = 30; // seconds
 
 /** One row per stage, showing only what the server has actually reported. */
-function createTracker() {
-  const stages = Object.keys(labels);
+function createTracker(stages = Object.keys(labels)) {
   const list = el("ol", { className: "steps" });
   const connection = el("div", { className: "warn", role: "alert" });
   const rows = new Map(stages.map((id) => {
@@ -552,22 +556,23 @@ async function* readEvents(res, onData) {
   }
 }
 
-let controller = null;
-f.onsubmit = async (e) => {
-  e.preventDefault(); out.replaceChildren(); f.querySelector("button").disabled = true;
+let controller = null; // set while a job runs; one at a time
+/** Run a job, showing its progress and then its result in `into`. */
+async function startJob(path, body, { into, stages }) {
+  f.querySelector("button").disabled = true;
   controller = new AbortController();
   setStatus("Starting…");
   let tracker = null;
   try {
-    const r = await api("/api/jobs", {
+    const r = await api(path, {
       method: "POST", signal: controller.signal,
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ url: f.url.value, targetLanguage: f.lang.value }),
+      body: JSON.stringify(body),
     });
     if (r.status === 401) { setStatus(""); refresh(); return; } // the session ended; this signs out and says so
     if (!r.ok) throw new Error((await r.json()).error);
-    tracker = createTracker();
-    out.append(tracker.element);
+    tracker = createTracker(stages);
+    into.replaceChildren(tracker.element);
     let result = null, title = null;
     for await (const { event, data } of readEvents(r, tracker.heard)) {
       if (event === "job" || event === "usage") { if (data?.usage ?? data) showUsage(data.usage ?? data); }
@@ -583,7 +588,7 @@ f.onsubmit = async (e) => {
     if (!result) throw new Error("The connection closed before the result arrived");
     tracker.finish();
     setStatus(result.video?.title ?? "Done");
-    out.replaceChildren(renderResult(result));
+    into.replaceChildren(renderResult(result));
     if (result.history?.saved) loadHistory();
   } catch (err) {
     // fetch reports a dropped connection as a bare TypeError ("network error").
@@ -592,6 +597,12 @@ f.onsubmit = async (e) => {
     if (err.name !== "AbortError") setStatus("Error: " + message, "error");
   }
   finally { f.querySelector("button").disabled = false; controller = null; }
+}
+f.onsubmit = (e) => {
+  e.preventDefault();
+  if (controller) return;
+  out.replaceChildren();
+  startJob("/api/jobs", { url: f.url.value, targetLanguage: f.lang.value }, { into: out });
 };
 // Leaving the page cancels the job server-side, and the translation is refunded.
 addEventListener("beforeunload", (e) => { if (controller) e.preventDefault(); });
@@ -640,9 +651,35 @@ function renderResult(result) {
     : result.history?.saved === false
       ? "This one couldn't be saved to your history. Download or copy it before leaving this page."
       : "Your plan doesn't save translations. Download or copy them before leaving this page." });
-  const section = el("section", { className: "card result" }, el("div", { className: "toolbar" }, picker, downloads), list, note);
+  const section = el("section", { className: "card result" }, el("div", { className: "toolbar" }, picker, downloads), list, translateAgain(result, () => section), note);
   picker.onchange = draw; draw();
   return section;
+}
+
+/** Translate the same transcript into another language. The new result appears above this one. */
+let againCount = 0;
+function translateAgain(result, card) {
+  const id = "again-" + ++againCount;
+  const select = el("select", { id, name: "targetLanguage" });
+  for (const o of f.lang.options) if (o.value !== result.targetLanguage) select.append(new Option(o.text, o.value));
+  if (f.lang.value !== result.targetLanguage) select.value = f.lang.value;
+  const form = el("form", { className: "again", ariaLabel: "Translate into another language" },
+    el("div", { className: "field" }, el("label", { htmlFor: id, textContent: "Also translate into" }), select),
+    el("button", { textContent: "Translate" }),
+    el("p", { className: "hint", textContent: "Uses one translation. The video isn't downloaded or transcribed again." }));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (controller) return;
+    const slot = el("div");
+    card().before(slot);
+    startJob(`/api/jobs/${result.id}/retranslate`, {
+      targetLanguage: select.value,
+      sourceLanguage: result.sourceLanguage ?? undefined,
+      // `text` is always the original, so every language is translated from the source.
+      segments: result.segments.map(({ start, end, text, speaker }) => ({ start, end, text, speaker })),
+    }, { into: slot, stages: ["queued", "translating"] });
+  };
+  return form;
 }
 startSignIn().catch((err) => showNotice(`Sign-in is unavailable (${err.message}). Reload to try again.`));
 </script>

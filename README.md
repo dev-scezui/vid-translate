@@ -4,8 +4,8 @@ An Express API that takes a public video link (TikTok, YouTube, Instagram, Faceb
 
 1. **Downloads** the media with `yt-dlp` (it grabs an audio-only stream when the site has one)
 2. **Extracts the audio** with `ffmpeg` (mono, 16 kHz, 32 kbps MP3, about 14 MB per hour), cutting low rumble and boosting quiet speech (see `AUDIO_CLEANUP` under [Configuration](#configuration))
-3. **Transcribes** it with Whisper, with timestamps. It uses Groq's hosted Whisper by default, or your own self-hosted Whisper server (see [Docker](#docker)), or any OpenAI-compatible speech-to-text API
-4. **Translates** it line by line with Claude or Gemini (see [Translation provider](#translation-provider)), keeping each line's timing
+3. **Transcribes** it with Whisper, with timestamps. It uses Groq's hosted Whisper by default, or your own self-hosted Whisper server (see [Docker](#docker)), or any OpenAI-compatible speech-to-text API. The text is cut into subtitle-sized lines at word timestamps (see [Subtitle timing](#subtitle-timing))
+4. **Translates** it line by line with Claude or Gemini (see [Translation provider](#translation-provider)), keeping each line's timing. The video's title, uploader and description go along as background, so names and terms come out right
 5. **Returns** the result as timestamped text or as downloadable subtitles (`.srt`, `.vtt`, `.txt`)
 
 **Privacy by plan:**
@@ -81,6 +81,12 @@ npm run dev
 
 Open http://localhost:3000 for a simple web UI, or call the API.
 
+`npm test` runs the unit tests. They make no calls to transcription or translation APIs.
+
+## Subtitle timing
+
+Whisper's segment times are loose: a segment can start during the silence before it and run up to 30 seconds. The app also asks for word timestamps and re-cuts the text at pauses and sentence ends. The text, with its punctuation, still comes from the segments, and the words supply only the timing. A segment whose words don't match its text keeps Whisper's timing, and so does every segment if the server returns no word timestamps.
+
 ## Speakers and overlapping dialog
 
 Whisper writes a single stream of text, so when two people talk at once, their lines get mixed or one is lost. Set `TRANSCRIBE_PROVIDER=gemini` (with `GEMINI_API_KEY`) to transcribe with `gemini-3.5-transcribe`, which labels who is speaking:
@@ -106,6 +112,7 @@ The app translates with Claude or Gemini. Each has its own request flow in `src/
 - **Claude:** up to 4 requests in parallel per job.
 - **Gemini:** called through Google's [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai), up to 2 requests in parallel per job, with extra retries for rate limits (a used-up daily quota fails at once).
 - **Privacy:** on Gemini's free tier, Google uses the content to improve its products. Use a paid key if you promise users their transcripts aren't kept.
+- **Long videos** (more than 100 lines) are translated in parts of 100 lines at the same time. So that the parts agree, one request first reads the whole transcript and writes short notes that every part gets: the topic, how people address each other, the gender of speakers where the target language marks it, and how to translate names and recurring terms. Each part also sees the 5 lines before and after it. The notes add one request per long video, with the whole transcript as input; if it fails, the video is translated without them.
 
 ## Plans and limits
 
@@ -262,6 +269,24 @@ Calls to the transcription and translation APIs are retried when they are rate-l
 
 If the client disconnects before the result is ready, the job is cancelled and the translation is refunded. Since nothing is stored, a dropped connection loses the result, so long videos are safer over the event stream. If a job fails, you get `422` with the error, and the translation is refunded.
 
+### `POST /api/jobs/:id/retranslate`
+
+Translates an earlier job's transcript into another language. Nothing is downloaded or transcribed again, so it takes only as long as the translation. It uses one translation from the monthly quota, like any job.
+
+```json
+{ "targetLanguage": "German", "sourceLanguage": "spanish", "segments": [{ "start": 0, "end": 3.2, "text": "Hola a todos." }] }
+```
+
+- `:id`: the `id` of an earlier result or history item. It must be one of your jobs, and it must have finished.
+- `segments`: the earlier result's segments, sent back as they came (`translation` is ignored). Transcripts aren't stored on every plan, so the client keeps them. `text` is always the original, so every language is translated from the source, never from another translation.
+- `sourceLanguage`: optional, the earlier result's `sourceLanguage`.
+
+So that this endpoint can't be used to translate any text, the segments must fit the earlier video: none may end after it, and there can be at most 40 characters and 2 segments per second of video (with at least a minute's allowance). The body can be up to 2 MB. The plan's video length limit still applies, and the translator gets the video's title and uploader but not its description, which isn't kept.
+
+The result comes back in the same three ways as `POST /api/jobs`. The event stream has only the `queued` and `translating` steps.
+
+In the web UI, every result has an **Also translate into** menu below the transcript. The new translation appears above the one it came from, which stays on the page.
+
 ### History (Pro and Business)
 
 On plans with history (`plans.history_days`), a finished job is saved, and its result includes `"history": { "saved": true, "expiresAt": "…" }`. On plans without history, these endpoints return `402` with `"upgrade": true`.
@@ -333,5 +358,7 @@ See `.env.example`. The main settings:
 
 - **Only public videos.** Instagram and Facebook sometimes block anonymous downloads from server or datacenter IPs. If they fail, set `YT_DLP_COOKIES`.
 - **Long audio** is split into chunks, and timestamps are re-based across them: 10-minute chunks to stay under Whisper's 25 MB upload limit, or 25-minute chunks for Gemini's length limit.
+- **Video descriptions** go to the translation provider with the transcript (only the first 1,000 characters) and are never stored. The title, uploader and duration are kept with the job, as before.
+- **Short subtitle cues** stay on screen for at least 0.8 seconds, unless the next cue starts sooner.
 - **SSRF protection:** only public `http(s)` URLs are accepted, and hosts that resolve to private or loopback addresses are rejected.
 - Respect each platform's terms of service and copyright when downloading content.

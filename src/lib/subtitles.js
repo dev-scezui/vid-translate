@@ -138,7 +138,7 @@ export function toCues(segments, track = "translation") {
     }
     cues.push(...timed(seg, splitText(track === "original" ? original : translated)));
   }
-  return cues.some((c) => c.speaker) ? dialogCues(cues) : cues;
+  return keepReadable(cues.some((c) => c.speaker) ? dialogCues(cues) : cues);
 }
 
 /**
@@ -171,19 +171,23 @@ function isDialog(a, b, textOf) {
 }
 
 function dialogCues(cues) {
-  const out = groupDialog(cues, (c) => c.text).map(({ start, end, items }) => ({
+  return groupDialog(cues, (c) => c.text).map(({ start, end, items }) => ({
     start,
     end,
     text: items.length > 1 ? items.map((c) => `- ${c.text}`).join("\n") : items[0].text,
   }));
-  out.forEach((cue, i) => {
-    const next = out[i + 1]?.start ?? Infinity;
+}
+
+/** Changes cues (in start order) in place. */
+function keepReadable(cues) {
+  cues.forEach((cue, i) => {
+    const next = cues[i + 1]?.start ?? Infinity;
     // Keep one-word cues readable, and take a cue down when the next one appears.
     const longer = Math.max(cue.end, cue.start + MIN_CUE_SEC);
     // Never lengthen a cue into the next one. Cut a real overlap only if enough time remains to read it.
     cue.end = next - cue.start >= MIN_CUE_SEC ? Math.min(longer, next) : Math.max(cue.end, Math.min(longer, next));
   });
-  return out;
+  return cues;
 }
 
 /** Share a segment's time span across its pieces in proportion to their length. */

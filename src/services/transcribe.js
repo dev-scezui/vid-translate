@@ -2,6 +2,7 @@ import fs from "node:fs";
 import OpenAI from "openai";
 import { config } from "../config.js";
 import { callWithRetry } from "../lib/apiRetry.js";
+import { toSegments } from "../lib/segments.js";
 import * as gemini from "./transcribers/gemini.js";
 
 let client;
@@ -17,11 +18,75 @@ function getClient() {
 // A self-hosted Whisper on CPU can take minutes per chunk.
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
+const WORDLIKE = /[\p{L}\p{N}]/u;
+const MARKS_AFTER = /^[^\s\p{L}\p{N}]*/u;
+
+/**
+ * Pair each timed word with its stretch of the segment's text, so it keeps the
+ * text's punctuation and spacing (some APIs strip punctuation from words).
+ * Returns null when the words and the text don't line up.
+ */
+function alignWords(text, words) {
+  const out = [];
+  let from = 0;
+  for (const w of words) {
+    const word = w.word?.trim();
+    if (!word) continue;
+    const at = text.indexOf(word, from);
+    if (at < 0 || WORDLIKE.test(text.slice(from, at))) return null;
+    const to = at + word.length + MARKS_AFTER.exec(text.slice(at + word.length))[0].length;
+    const piece = text.slice(from, to);
+    // Inside a segment, keep the text's own spacing (Thai, for one, has none between words).
+    const sep = out.length ? (/^\s/.test(piece) ? " " : "") : undefined;
+    out.push({ text: piece, sep, start: w.start, end: w.end });
+    from = to;
+  }
+  if (!out.length || WORDLIKE.test(text.slice(from))) return null;
+  out.at(-1).text += text.slice(from);
+  return out;
+}
+
+/**
+ * Re-cut Whisper's segments at pauses and sentence ends using word timestamps,
+ * which are much more precise than segment times. The text comes from the
+ * segments and the timing from the words. A segment whose words don't line up
+ * with its text is kept as it is.
+ * @param {{start: number, end: number, text: string}[]} segments in time order
+ * @param {{word: string, start: number, end: number}[]} words in time order
+ * @returns {{start: number, end: number, text: string}[]}
+ */
+export function splitAtWords(segments, words) {
+  const out = [];
+  let run = [];
+  const flush = () => {
+    out.push(...toSegments(run).map(({ start, end, text }) => ({ start, end, text })));
+    run = [];
+  };
+  // A word belongs to the segment its midpoint falls in.
+  const mid = (w) => (w.start + w.end) / 2;
+  let next = 0;
+  for (const seg of segments) {
+    while (next < words.length && mid(words[next]) < seg.start) next++;
+    const own = [];
+    while (next < words.length && mid(words[next]) < seg.end) own.push(words[next++]);
+    const aligned = own.length ? alignWords(seg.text, own) : null;
+    if (aligned) {
+      run.push(...aligned);
+    } else {
+      flush();
+      out.push({ start: seg.start, end: seg.end, text: seg.text.trim() });
+    }
+  }
+  flush();
+  return out;
+}
+
 /**
  * Transcribe audio chunks in order and stitch them together, with timestamps.
  * Timestamps need a model that supports response_format "verbose_json"
  * (Groq's whisper-large-v3*, OpenAI's whisper-1, faster-whisper servers). Models
  * without it (gpt-4o-*-transcribe) get one segment per audio chunk.
+ * Segments are re-cut at word timestamps when the API returns them.
  * With TRANSCRIBE_PROVIDER=gemini, segments also carry a `speaker` label and may
  * overlap in time; see ./transcribers/gemini.js.
  * @param {{file: string, offsetSec: number, durationSec: number}[]} chunks
@@ -53,7 +118,8 @@ export async function transcribe(chunks, { language, signal, onProgress = () => 
             file: fs.createReadStream(file),
             model,
             response_format: verbose ? "verbose_json" : "json",
-            ...(verbose ? { timestamp_granularities: ["segment"] } : {}),
+            // Both are needed: segments carry the punctuated text, words the precise timing.
+            ...(verbose ? { timestamp_granularities: ["word", "segment"] } : {}),
             ...(language ? { language } : {}),
             ...config.transcription.extraFields,
           },
@@ -64,8 +130,9 @@ export async function transcribe(chunks, { language, signal, onProgress = () => 
     texts.push(res.text.trim());
     detectedLanguage ??= res.language ?? null;
     if (res.segments?.length) {
-      for (const s of res.segments) {
-        if (s.text.trim()) segments.push({ start: s.start + offsetSec, end: s.end + offsetSec, text: s.text.trim() });
+      const spoken = res.segments.filter((s) => s.text.trim());
+      for (const s of splitAtWords(spoken, res.words ?? [])) {
+        segments.push({ start: s.start + offsetSec, end: s.end + offsetSec, text: s.text });
       }
     } else if (res.text.trim()) {
       segments.push({ start: offsetSec, end: offsetSec + durationSec, text: res.text.trim() });

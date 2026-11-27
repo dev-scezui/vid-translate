@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { config } from "../../config.js";
 import { callWithRetry } from "../../lib/apiRetry.js";
+import { toSegments } from "../../lib/segments.js";
 
 /*
  * Transcription with speaker labels, through Gemini's native API (its
@@ -9,16 +10,9 @@ import { callWithRetry } from "../../lib/apiRetry.js";
  */
 
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
-// Where one speaker's words are cut into separate segments.
-const PAUSE_SEC = 0.8;
-const MAX_SEGMENT_SEC = 10; // generous, so slow singing isn't cut mid-phrase
-const MAX_SEGMENT_CHARS = 84;
-const SENTENCE_END = /[.!?。！？…]$/u;
-// A segment that is already long is also cut at a comma.
-const CLAUSE_END = /[,;:，、；：]$/u;
-const CLAUSE_CUT_CHARS = 60;
-// Chinese and Japanese are written without spaces between words.
-const NO_SPACE = /[　-ヿ㐀-鿿＀-￯]/u;
+
+// Offsets look like "8.100s".
+const seconds = (offset) => Number.parseFloat(offset ?? "0") || 0;
 
 async function send(url, { headers, ...init }) {
   const res = await fetch(url, { ...init, headers: { "x-goog-api-key": config.transcription.apiKey, ...headers } });
@@ -49,41 +43,6 @@ async function upload(audio, origin, signal) {
     signal,
   });
   return (await res.json()).file;
-}
-
-/**
- * Group words into segments, one speaker each. Words are kept in the order the
- * API sends them: when people talk at once it gives one speaker's sentence, then
- * the other's, so sorting by time would shuffle the two together.
- */
-function toSegments(words) {
-  const segments = [];
-  let cur = null;
-  for (const w of words) {
-    const text = w.text?.trim();
-    if (!text) continue;
-    // Offsets look like "8.100s".
-    const start = Number.parseFloat(w.start_offset ?? "0") || 0;
-    const end = Math.max(start, Number.parseFloat(w.end_offset ?? "0") || 0);
-    const sep = cur && NO_SPACE.test(cur.text.at(-1)) && NO_SPACE.test(text[0]) ? "" : " ";
-    const joins =
-      cur &&
-      cur.speaker === w.speaker &&
-      start >= cur.start &&
-      start - cur.end < PAUSE_SEC &&
-      end - cur.start <= MAX_SEGMENT_SEC &&
-      cur.text.length + sep.length + text.length <= MAX_SEGMENT_CHARS &&
-      !SENTENCE_END.test(cur.text) &&
-      !(CLAUSE_END.test(cur.text) && cur.text.length >= CLAUSE_CUT_CHARS);
-    if (joins) {
-      cur.text += sep + text;
-      cur.end = Math.max(cur.end, end);
-    } else {
-      cur = { start, end, text, speaker: w.speaker };
-      segments.push(cur);
-    }
-  }
-  return segments;
 }
 
 /** Same arguments and result as transcribe() in ../transcribe.js, plus `speaker` on each segment. */
@@ -130,7 +89,8 @@ export async function transcribe(chunks, { signal, onProgress = () => {} } = {})
     const words = content.flatMap((c) => c.annotations ?? []).filter((a) => a.type === "word_info");
     const text = content.map((c) => c.text ?? "").join(" ").trim();
     if (text && !words.length) throw new Error(`${retry.service} returned no word timestamps`);
-    for (const s of toSegments(words)) {
+    const timed = words.map((w) => ({ text: w.text, start: seconds(w.start_offset), end: seconds(w.end_offset), speaker: w.speaker }));
+    for (const s of toSegments(timed)) {
       // Speaker labels restart in every request, so tell the parts' labels apart.
       const speaker = s.speaker && chunks.length > 1 ? `${i}/${s.speaker}` : s.speaker;
       segments.push({
