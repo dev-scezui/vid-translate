@@ -52,10 +52,24 @@ The self-hosted option runs [speaches](https://github.com/speaches-ai/speaches),
 ## Supabase setup
 
 1. Create a project at supabase.com.
-2. Apply the schema in `supabase/migrations/`. Either paste the file into the dashboard's **SQL Editor** and run it, or use the CLI: `supabase link --project-ref <ref> && supabase db push`. It's safe to run more than once.
-3. Copy the **Project URL** and the **service_role** key (Project Settings → API) into `.env` as `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+2. Apply the schema in `supabase/migrations/`. Either paste each file, in name order, into the dashboard's **SQL Editor** and run it, or use the CLI, which tracks what has already run: `supabase link --project-ref <ref> && supabase db push`.
+3. Copy the **Project URL**, the **service_role** key and the **anon** (publishable) key (Project Settings → API) into `.env` as `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ANON_KEY`.
+4. Set up [Google sign-in](#google-sign-in).
 
-The service-role key bypasses row-level security, so keep it on the server only. The tables have RLS turned on with no policies, so the public `anon` key can't read or write anything.
+The service-role key bypasses row-level security, so keep it on the server only. The `anon` key is public: the web page uses it to sign people in. The tables have RLS turned on with no policies, so it can't read or write them.
+
+## Google sign-in
+
+Accounts are Google accounts, handled by Supabase Auth. There are no passwords or API keys.
+
+1. **Google Cloud console** ([APIs & Services](https://console.cloud.google.com/apis/credentials)): configure the OAuth consent screen, then create an **OAuth client ID** of type **Web application**. As the authorized redirect URI, add `https://<project-ref>.supabase.co/auth/v1/callback`. While the consent screen is in testing, only the test users you list can sign in; publish it before launch.
+2. **Supabase → Authentication → Sign In / Providers:** turn on **Google** and paste the client ID and secret. Turn off the **Email** provider.
+3. **Supabase → Authentication → URL Configuration:** set the **Site URL** to your app's address, and add it with a trailing slash to **Redirect URLs** (for example `http://localhost:3000/`).
+4. Run `npm run health`. The `Google sign-in` check confirms that Google is on.
+
+The server accepts only sessions created by Google sign-in with a verified email. Other Supabase sessions are rejected, even if another provider is left on.
+
+Accounts made before Google sign-in keep their plan, usage, history and subscription: the first Google sign-in with the same email takes them over.
 
 ## Run
 
@@ -95,11 +109,11 @@ The app translates with Claude or Gemini. Each has its own request flow in `src/
 
 ## Plans and limits
 
-Every request to `/api/jobs` needs an API key. Each user is on a plan, and the plan sets two limits:
+Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets two limits:
 
 | Plan | Longest video | Translations per month | History |
 |---|---|---|---|
-| `free` (the default at signup) | 3 min | 5 | none (nothing stored) |
+| `free` (the default for new accounts) | 3 min | 5 | none (nothing stored) |
 | `pro` | 30 min | 200 | kept 90 days |
 | `business` | 2 h | 2,000 | kept 365 days |
 
@@ -107,10 +121,10 @@ The tiers are rows in the `plans` table. Edit them in the Supabase table editor 
 
 - **Monthly count:** a translation is reserved when the job starts. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the translation is refunded. Counts reset on the 1st of each month (UTC). Once a user runs out, `POST /api/jobs` returns `402` with their usage.
 - **Video length:** checked from the site's metadata before downloading. If the site doesn't report a length, it's checked again on the extracted audio, before any paid transcription.
-- **Storage:** users, plans and jobs live in Supabase. API keys are stored as hashes only. The `jobs` table doubles as the usage ledger: every job that didn't end in `error` counts toward the monthly limit.
-- **Atomic checks:** the quota check and the signup limit run inside Postgres functions with row and advisory locks. They stay correct however many app servers you run. In a test, 20 simultaneous requests from a Free user produced exactly 5 jobs.
+- **Storage:** users, plans and jobs live in Supabase. The `jobs` table doubles as the usage ledger: every job that didn't end in `error` counts toward the monthly limit.
+- **Atomic checks:** account creation and the quota check run inside Postgres functions. They stay correct however many app servers you run. In a test, 20 simultaneous requests from a Free user produced exactly 5 jobs.
 - **Upgrades:** handled by Stripe subscriptions (see below). The admin endpoint can still change a plan by hand, for example to give someone free access.
-- **Signup abuse:** limited to 3 signups per IP per day, enforced in the database. Set `TRUST_PROXY` when running behind a load balancer so the real client IP is used.
+- **Free-plan abuse:** the free quota belongs to a Google account, so a made-up email no longer gets one. Someone with several Google accounts still gets a quota for each.
 
 ## Stripe billing
 
@@ -174,19 +188,15 @@ For heavy traffic, the next step is to split API servers from worker servers, wi
 
 ## API
 
-Send the key as `Authorization: Bearer vt_...` (or `X-API-Key`).
+Send the signed-in user's Supabase access token as `Authorization: Bearer <token>`. The web page does this for you. Tokens expire after an hour by default and are renewed by the Supabase client, so the API is meant for apps that sign users in, not for long-lived scripts.
 
-### `POST /api/signup`
+### `GET /api/config`
 
-`{ "email": "you@example.com" }` returns `201` with `{ apiKey, user, usage }`. The key is shown only once.
+Public. Returns `{ supabaseUrl, supabaseAnonKey }`, which a client needs to [sign in with Google](https://supabase.com/docs/guides/auth/social-login/auth-google).
 
 ### `GET /api/me`
 
 Shows your plan and usage: `used`, `remaining`, `maxVideoSec`, `minutesProcessed`, `resetsAt`.
-
-### `POST /api/me/rotate-key`
-
-Issues a new key. The old key stops working.
 
 ### `GET /api/plans`
 
@@ -215,7 +225,7 @@ The result comes back on this same request, in one of three ways:
 
 ```bash
 curl -X POST 'localhost:3000/api/jobs?format=srt' \
-  -H 'Content-Type: application/json' -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' -H "Authorization: Bearer $ACCESS_TOKEN" \
   -d '{"url":"https://youtu.be/jNQXAC9IVRw","targetLanguage":"Spanish"}' -OJ
 ```
 
@@ -284,7 +294,7 @@ npm run health              # read-only checks, nothing billed
 npm run health -- --live    # also sends one short translation and 1 second of audio
 ```
 
-It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, the transcription API, Claude, Gemini and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
+It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, Google sign-in, the transcription API, Claude, Gemini and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
 
 ### `GET /health`
 
@@ -311,7 +321,7 @@ See `.env.example`. The main settings:
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Translation model when using Gemini |
 | `GEMINI_REASONING_EFFORT` | (model default) | For example `low` |
 | `ADMIN_TOKEN` | (none) | Required for the admin endpoints |
-| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | (none) | Required |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` | (none) | Required |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | (none) | Billing. Without them, paid plans can't be bought |
 | `APP_URL` | `http://localhost:3000` | Where Checkout and the portal send users back to |
 | `AUDIO_CLEANUP` | `light` | Audio processing before transcription. `light` cuts rumble below 80 Hz and boosts quiet speech. `denoise` also reduces steady noise such as hiss or fans; speech models often do worse on denoised audio, so compare on your own videos first. `off` skips both |

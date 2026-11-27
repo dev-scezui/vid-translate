@@ -7,8 +7,8 @@ import { run } from "./lib/exec.js";
 import { createJob } from "./pipeline.js";
 import { FORMATS } from "./lib/subtitles.js";
 import {
-  createUser, getJobForUser, getUsage, getUserByEmail, getUserById,
-  listJobsForUser, rotateApiKey, setPlan, supabase,
+  getJobForUser, getUsage, getUserByEmail, getUserById,
+  listJobsForUser, publicConfig, setPlan, supabase,
   deleteHistory, getHistoryItem, listHistory,
 } from "./store.js";
 import { requireAdmin, requireUser } from "./auth.js";
@@ -17,8 +17,6 @@ import { runHealthChecks } from "./health.js";
 
 // Express 5 forwards errors from async handlers to the error middleware.
 const app = express();
-// Set TRUST_PROXY (e.g. "1") behind a load balancer so req.ip is the client's IP.
-if (process.env.TRUST_PROXY) app.set("trust proxy", process.env.TRUST_PROXY);
 // Billing first: the Stripe webhook must see the raw, unparsed body.
 app.use(billingRouter);
 app.use(express.json({ limit: "16kb" }));
@@ -26,27 +24,19 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 app.use(express.static(path.join(here, "..", "public")));
 // The browser builds subtitle files with the same code the server uses.
 app.get("/lib/subtitles.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "subtitles.js")));
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Sign-in library for the page, served from the installed package rather than a CDN.
+const supabaseJs = path.join(here, "..", "node_modules", "@supabase", "supabase-js", "dist", "umd", "supabase.js");
+app.get("/lib/supabase.js", (_req, res) => res.sendFile(supabaseJs));
 
 // ---- Public -----------------------------------------------------------------
 
-/** POST /api/signup { email } -> a free-plan API key (returned once). */
-app.post("/api/signup", async (req, res) => {
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
-  if (!EMAIL_RE.test(email) || email.length > 254) return res.status(400).json({ error: "A valid `email` is required" });
-  const { user, apiKey } = await createUser(email, req.ip);
-  res.status(201).json({ apiKey, user, usage: await getUsage(user.id), note: "Store this key now; it is not shown again." });
-});
+/** GET /api/config -> what a client needs to sign in with Google. */
+app.get("/api/config", (_req, res) => res.json(publicConfig));
 
-// ---- Authenticated (Authorization: Bearer <api key>) -----------------------
+// ---- Signed in (Authorization: Bearer <Supabase access token>) --------------
 
 app.get("/api/me", requireUser, async (req, res) => {
   res.json({ user: req.user, usage: await getUsage(req.user.id) });
-});
-
-app.post("/api/me/rotate-key", requireUser, async (req, res) => {
-  res.json({ apiKey: await rotateApiKey(req.user.id), note: "Your previous key no longer works." });
 });
 
 const TRACKS = new Set(["translation", "original", "bilingual"]);

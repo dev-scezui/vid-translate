@@ -46,10 +46,24 @@ async function checkDatabase() {
   if (!db) return fail("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
   const problems = [];
   for (const table of TABLES) {
-    const { error } = await db.from(table).select("*").limit(0).abortSignal(AbortSignal.timeout(TIMEOUT_MS));
+    // Naming the column catches a database that is missing the Google sign-in migration.
+    const columns = table === "users" ? "auth_user_id" : "*";
+    const { error } = await db.from(table).select(columns).limit(0).abortSignal(AbortSignal.timeout(TIMEOUT_MS));
     if (error) problems.push(`${table}: ${error.message}`);
   }
   return problems.length ? fail(problems.join("; ")) : ok(`tables reachable: ${TABLES.join(", ")}`);
+}
+
+async function checkGoogleSignIn() {
+  const { SUPABASE_URL: url, SUPABASE_ANON_KEY: key } = process.env;
+  if (!url || !key) return fail("Set SUPABASE_URL and SUPABASE_ANON_KEY");
+  const res = await fetch(new URL("/auth/v1/settings", url), { headers: { apikey: key }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) return fail(`Supabase Auth answered ${res.status}; check SUPABASE_ANON_KEY`);
+  const { external = {} } = await res.json();
+  if (!external.google) return fail("Turn on the Google provider in Supabase (Authentication -> Sign In / Providers)");
+  return external.email
+    ? warn("Google is on. Turn off the Email provider too: the app only accepts Google sign-ins")
+    : ok("Google provider is on");
 }
 
 /** Does an OpenAI-compatible API accept the key and offer the model? */
@@ -173,6 +187,7 @@ export async function runHealthChecks({ live = false } = {}) {
     ["ffmpeg", () => checkCommand(config.ffmpegPath, "-version")],
     ["ffprobe", () => checkCommand(config.ffprobePath, "-version")],
     ["Database (Supabase)", checkDatabase],
+    ["Google sign-in", checkGoogleSignIn],
     [`Transcription (${new URL(config.transcription.baseURL).host})`, checkTranscription],
     ["Claude", checkClaude],
     ["Gemini", checkGemini],

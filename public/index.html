@@ -46,8 +46,8 @@
   .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
   /* ---- Controls -------------------------------------------------------- */
-  input, button { font:inherit; color:var(--fg); border-radius:var(--radius-sm); }
-  input { width:100%; min-height:3rem; padding:.65rem .85rem; background:var(--surface); border:1px solid var(--line-strong); }
+  input, select, button { font:inherit; color:var(--fg); border-radius:var(--radius-sm); }
+  input, select { width:100%; min-height:3rem; padding:.65rem .85rem; background:var(--surface); border:1px solid var(--line-strong); }
   input::placeholder { color:var(--muted); }
   input:user-invalid { border-color:var(--error); box-shadow:0 0 0 1px var(--error); }
   button { min-height:2.75rem; padding:.5rem 1rem; font-weight:600; background:var(--surface); border:1px solid var(--line-strong); cursor:pointer; transition:background-color .15s, filter .15s, transform .1s; }
@@ -63,8 +63,7 @@
   .field { display:flex; flex-direction:column; gap:.3rem; min-width:0; }
   .field label { font-size:.875rem; font-weight:600; }
   .error { display:none; margin:0; color:var(--error); font-size:.875rem; }
-  form:has([data-error="url-error"]:user-invalid) #url-error,
-  form:has([data-error="email-error"]:user-invalid) #email-error { display:block; }
+  form:has([data-error="url-error"]:user-invalid) #url-error { display:block; }
 
   /* ---- Header ---------------------------------------------------------- */
   .brand { display:flex; align-items:center; gap:.6rem; margin:0; font:800 1.05rem/1 var(--display); }
@@ -86,10 +85,8 @@
   .account .actions { display:flex; gap:.5rem; margin-inline-start:auto; }
   .translate { display:grid; grid-template-columns:minmax(0, 1fr) 11rem auto; align-items:end; gap:.75rem; }
   .translate .error { grid-column:1 / -1; }
-  .signup { display:grid; gap:.75rem; }
-  .signup .row { display:grid; grid-template-columns:minmax(0, 1fr) 12rem; align-items:end; gap:.75rem; }
-  .or { display:flex; align-items:center; gap:.75rem; margin:.25rem 0; color:var(--muted); font-size:.875rem; }
-  .or::before, .or::after { content:""; flex:1; border-top:1px solid var(--line); }
+  .signin { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; }
+  .signin p { flex:1 1 18rem; margin:0; color:var(--muted); }
   .status { margin:1.75rem 0 .75rem; font:600 1.25rem/1.3 var(--display); overflow-wrap:anywhere; }
   .status:empty { margin:0; }
   .status[data-state="error"] { padding:.8rem 1rem; border:1px solid var(--error); border-radius:var(--radius-sm); color:var(--error); font:600 1rem/1.5 var(--body); }
@@ -164,7 +161,7 @@
   .plan { display:flex; flex-direction:column; gap:.5rem; }
   .plan.current { border-color:var(--primary); box-shadow:0 0 0 1px var(--primary); }
   .plan h3 { margin:0; font-size:1.125rem; font-weight:600; }
-  .plan .price { font:800 1.625rem/1.2 var(--display); font-variant-numeric:tabular-nums; }
+  .plan .price { font:800 1.3125rem/1.3 var(--display); font-variant-numeric:tabular-nums; }
   .plan ul { list-style:none; margin:0 0 .5rem; padding:0; color:var(--muted); font-size:.9375rem; }
   .plan li { padding:.3rem 0; border-top:1px solid var(--line); }
   .plan button { margin-top:auto; }
@@ -175,7 +172,6 @@
   dialog::backdrop { background:rgb(8 9 13 / .6); overflow:hidden; overscroll-behavior:contain; }
   dialog h1 { margin:0 0 .5rem; font-size:1.375rem; font-weight:600; }
   dialog p { margin:0 0 .75rem; color:var(--muted); }
-  dialog code { display:block; margin-bottom:.5rem; padding:.75rem; border-radius:var(--radius-sm); background:var(--sunken); font:.875rem/1.5 var(--mono); overflow-wrap:anywhere; user-select:all; }
   dialog .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-top:1.25rem; }
 
   /* ---- Motion and small screens ---------------------------------------- */
@@ -188,7 +184,7 @@
     progress { --slide-time:10s; }
   }
   @media (max-width: 40rem) {
-    .translate, .signup .row { grid-template-columns:minmax(0, 1fr); }
+    .translate { grid-template-columns:minmax(0, 1fr); }
     .account .actions { margin-inline-start:0; }
     .lines li { grid-template-columns:minmax(0, 1fr); gap:0; }
   }
@@ -206,24 +202,10 @@
     </div>
     <p class="notice" id="notice" role="status" hidden></p>
     <div id="account" class="account" aria-live="polite"></div>
-    <form id="signup" class="card signup" aria-label="Sign up or sign in" hidden>
-      <div class="row">
-        <div class="field">
-          <label for="email">Email</label>
-          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" data-error="email-error">
-        </div>
-        <button class="primary">Get free API key</button>
-      </div>
-      <p class="error" id="email-error">⚠ Enter an email address like you@example.com.</p>
-      <p class="or">or</p>
-      <div class="row">
-        <div class="field">
-          <label for="key">API key</label>
-          <input id="key" name="key" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste an existing key">
-        </div>
-        <button id="use-key">Use this key</button>
-      </div>
-    </form>
+    <section id="signin" class="card signin" aria-label="Sign in" hidden>
+      <p>Sign in with your Google account to start translating. New accounts begin on the free plan.</p>
+      <button type="button" class="primary" id="google">Continue with Google</button>
+    </section>
     <form id="f" class="card translate" aria-label="Translate a video" hidden>
       <div class="field">
         <label for="url">Video link</label>
@@ -231,7 +213,39 @@
       </div>
       <div class="field">
         <label for="lang">Translate into</label>
-        <input id="lang" name="lang" value="English">
+        <select id="lang" name="lang">
+          <option>Arabic</option>
+          <option>Bengali</option>
+          <option>Chinese (Simplified)</option>
+          <option>Chinese (Traditional)</option>
+          <option>Dutch</option>
+          <option selected>English</option>
+          <option>Filipino</option>
+          <option>French</option>
+          <option>German</option>
+          <option>Greek</option>
+          <option>Hebrew</option>
+          <option>Hindi</option>
+          <option>Indonesian</option>
+          <option>Italian</option>
+          <option>Japanese</option>
+          <option>Korean</option>
+          <option>Malay</option>
+          <option>Persian</option>
+          <option>Polish</option>
+          <option>Portuguese (Brazil)</option>
+          <option>Portuguese (Portugal)</option>
+          <option>Russian</option>
+          <option>Spanish</option>
+          <option>Swahili</option>
+          <option>Swedish</option>
+          <option>Tamil</option>
+          <option>Thai</option>
+          <option>Turkish</option>
+          <option>Ukrainian</option>
+          <option>Urdu</option>
+          <option>Vietnamese</option>
+        </select>
       </div>
       <button class="primary">Translate</button>
       <p class="error" id="url-error">⚠ Enter a full link, starting with https://</p>
@@ -245,14 +259,19 @@
     </div>
   </main>
 </div>
+<script src="/lib/supabase.js"></script>
 <script type="module">
 import { FORMATS, formatClock, groupDialog } from "/lib/subtitles.js";
-const KEY = "vt_api_key";
-const store = { get() { try { return localStorage.getItem(KEY); } catch { return null; } },
-                set(v) { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch {} } };
-let apiKey = store.get();
-const accountEl = document.getElementById("account"), signup = document.getElementById("signup");
-const auth = () => ({ Authorization: "Bearer " + apiKey });
+try { localStorage.removeItem("vt_api_key"); } catch {} // left over from API-key sign-in
+let sb = null; // the Supabase client, which keeps the Google session
+let account = null; // { id, email } while signed in
+const accountEl = document.getElementById("account"), signin = document.getElementById("signin");
+/** fetch() as the signed-in user. getSession() renews an expired token first. */
+async function api(path, options = {}) {
+  const { data } = await sb.auth.getSession();
+  const token = data.session?.access_token;
+  return fetch(path, { ...options, headers: { ...options.headers, ...(token && { Authorization: "Bearer " + token }) } });
+}
 const plansEl = document.getElementById("plans"), noticeEl = document.getElementById("notice");
 let currentUsage = null;
 function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
@@ -278,17 +297,8 @@ function ask({ title, body = [], confirm = "OK", cancel, danger = false }) {
   });
 }
 const notify = (title, message) => ask({ title, body: [el("p", { textContent: message })] });
-function showKey(key) {
-  const copy = button("Copy key", async () => {
-    try { await navigator.clipboard.writeText(key); copy.textContent = "Copied"; }
-    catch { copy.textContent = "Select the key and copy it"; }
-  }, "small");
-  return ask({ title: "Your API key", confirm: "Done",
-    body: [el("p", { textContent: "It's saved in this browser. Keep a copy somewhere safe, because it isn't shown again." }), el("code", { textContent: key }), copy] });
-}
-
 async function goTo(endpoint, body) {
-  const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", ...auth() }, body: JSON.stringify(body ?? {}) });
+  const r = await api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
   const j = await r.json(); if (!r.ok) { notify("Billing didn't open", j.error); return; }
   location.href = j.url;
 }
@@ -300,8 +310,8 @@ function showUsage(u) {
   if (sub?.status === "past_due") line += " · payment failed, please update your card";
   const actions = el("span", { className: "actions" });
   if (sub) actions.append(button("Manage billing", () => goTo("/api/billing/portal"), "small"));
-  actions.append(button("Sign out", () => { store.set(null); apiKey = null; refresh(); }, "small"));
-  accountEl.replaceChildren(el("span", { className: "chip", textContent: `${u.planName} plan` }), el("span", { textContent: line }), actions);
+  actions.append(button("Sign out", signOut, "small"));
+  accountEl.replaceChildren(el("span", { className: "chip", textContent: `${u.planName} plan` }), el("span", { textContent: `${account?.email} · ${line}` }), actions);
   renderPlans();
   if (historyEnabled !== Boolean(u.historyDays)) { historyEnabled = Boolean(u.historyDays); loadHistory(); }
 }
@@ -311,8 +321,8 @@ const historyEl = document.getElementById("history");
 let historyEnabled = null;
 const historyTitle = () => el("h2", { textContent: "History" });
 async function loadHistory(before) {
-  historyEl.hidden = !apiKey;
-  if (!apiKey) return;
+  historyEl.hidden = !account;
+  if (!account) return;
   if (!historyEnabled) {
     const upgrade = plans.find((p) => p.history_days && p.purchasable);
     historyEl.replaceChildren(historyTitle(), el("section", { className: "card locked" },
@@ -320,7 +330,7 @@ async function loadHistory(before) {
       ...(upgrade ? [button(`Upgrade to ${upgrade.name}`, () => goTo("/api/billing/checkout", { plan: upgrade.id }), "primary")] : [])));
     return;
   }
-  const r = await fetch("/api/history?limit=20" + (before ? "&before=" + encodeURIComponent(before) : ""), { headers: auth() });
+  const r = await api("/api/history?limit=20" + (before ? "&before=" + encodeURIComponent(before) : ""));
   if (!r.ok) { historyEl.replaceChildren(historyTitle(), el("p", { className: "history-error", textContent: (await r.json()).error })); return; }
   const items = await r.json();
   let list = historyEl.querySelector(".hist");
@@ -339,7 +349,7 @@ async function loadHistory(before) {
       button("Delete", async () => {
         const sure = await ask({ title: "Delete this translation?", body: [el("p", { textContent: `“${title}” will be removed from your history.` })], confirm: "Delete", cancel: "Keep it", danger: true });
         if (!sure) return;
-        const d = await fetch("/api/history/" + it.id, { method: "DELETE", headers: auth() });
+        const d = await api("/api/history/" + it.id, { method: "DELETE" });
         if (d.ok) li.remove();
       }, "small danger"));
     list.append(li);
@@ -347,7 +357,7 @@ async function loadHistory(before) {
   if (items.length === 20) historyEl.querySelector("section").append(button("Load more", () => loadHistory(items.at(-1).createdAt), "more"));
 }
 async function openHistory(id) {
-  const r = await fetch("/api/history/" + id, { headers: auth() });
+  const r = await api("/api/history/" + id);
   const j = await r.json();
   if (!r.ok) { notify("Couldn't open this translation", j.error); return; }
   setStatus(j.video?.title ?? "Saved translation");
@@ -360,7 +370,7 @@ function fmtPrice(p) {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: p.currency }).format(p.amount / 100) + (p.interval ? " / " + p.interval : "");
 }
 function renderPlans() {
-  plansEl.replaceChildren(); plansEl.hidden = !apiKey || !plans.length;
+  plansEl.replaceChildren(); plansEl.hidden = !account || !plans.length;
   const subscribed = ["active", "trialing", "past_due"].includes(currentUsage?.subscription?.status);
   for (const p of plans) {
     const current = currentUsage?.plan === p.id;
@@ -385,26 +395,56 @@ if (params.get("checkout")) {
 }
 fetch("/api/plans").then((r) => r.ok ? r.json() : []).then((p) => { plans = p; renderPlans(); if (historyEnabled === false) loadHistory(); }).catch(() => {});
 async function refresh() {
-  if (apiKey) {
-    const r = await fetch("/api/me", { headers: auth() });
-    if (r.ok) { showUsage((await r.json()).usage); signup.hidden = true; f.hidden = false; return; }
-    store.set(null); apiKey = null;
-  }
-  accountEl.textContent = "Sign up for a free key to start translating."; signup.hidden = false; f.hidden = true; plansEl.hidden = true;
-  historyEl.hidden = true; historyEnabled = null; out.replaceChildren(); setStatus("");
+  if (!account) return;
+  const r = await api("/api/me");
+  if (r.ok) { showUsage((await r.json()).usage); signin.hidden = true; f.hidden = false; return; }
+  const { error } = await r.json().catch(() => ({ error: "The server didn't answer properly" }));
+  if (r.status === 401) { notify("Please sign in again", error); await signOut(); return; }
+  accountEl.replaceChildren(el("span", { textContent: "Error: " + error }), el("span", { className: "actions" }, button("Sign out", signOut, "small")));
 }
-signup.onsubmit = async (e) => {
-  e.preventDefault();
-  const pasted = signup.key.value.trim();
-  if (pasted) { apiKey = pasted; }
-  else if (e.submitter?.id === "use-key") { signup.key.focus(); return; }
-  else {
-    const r = await fetch("/api/signup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: signup.email.value }) });
-    const j = await r.json(); if (!r.ok) { accountEl.textContent = "Error: " + j.error; return; }
-    apiKey = j.apiKey; showKey(apiKey);
+/** Forget this browser's session. Other devices stay signed in. */
+async function signOut() {
+  const { error } = await sb.auth.signOut({ scope: "local" });
+  if (error) notify("Couldn't sign out", error.message);
+}
+/** Clear everything that belongs to the previous account, then load the current one (if any). */
+function showAccount() {
+  controller?.abort();
+  currentUsage = null; historyEnabled = null;
+  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; plansEl.hidden = true; historyEl.hidden = true;
+  historyEl.replaceChildren(); out.replaceChildren(); setStatus("");
+  refresh();
+}
+function showNotice(text) { noticeEl.hidden = false; noticeEl.textContent = text; }
+async function startSignIn() {
+  // Read before the client starts, which tidies the address bar.
+  const failed = [location.search, location.hash.slice(1)].some((s) => new URLSearchParams(s).has("error"));
+  const r = await fetch("/api/config");
+  if (!r.ok) throw new Error("The server didn't send its sign-in settings");
+  const config = await r.json();
+  sb = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { flowType: "pkce" } });
+  let shown; // the account id on screen; undefined until the first event
+  sb.auth.onAuthStateChange((_event, session) => {
+    account = session ? { id: session.user.id, email: session.user.email } : null;
+    // Also fires on token renewals and tab focus; only a change of account matters.
+    if ((account?.id ?? null) === shown) return;
+    shown = account?.id ?? null;
+    // Supabase calls can't be made from inside this callback, so continue after it.
+    setTimeout(showAccount);
+  });
+  document.getElementById("google").onclick = async () => {
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: location.origin + "/", queryParams: { prompt: "select_account" } },
+    });
+    if (error) notify("Sign-in didn't start", error.message);
+  };
+  const { error } = await sb.auth.initialize();
+  if (failed || error) {
+    showNotice("Google sign-in didn't finish. Please try again.");
+    history.replaceState(null, "", location.pathname);
   }
-  store.set(apiKey); refresh();
-};
+}
 // Tell screen readers about a field error only while it's visibly shown.
 for (const input of document.querySelectorAll("input[data-error]")) {
   const sync = () => {
@@ -519,11 +559,12 @@ f.onsubmit = async (e) => {
   setStatus("Starting…");
   let tracker = null;
   try {
-    const r = await fetch("/api/jobs", {
+    const r = await api("/api/jobs", {
       method: "POST", signal: controller.signal,
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...auth() },
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ url: f.url.value, targetLanguage: f.lang.value }),
     });
+    if (r.status === 401) { setStatus(""); refresh(); return; } // the session ended; this signs out and says so
     if (!r.ok) throw new Error((await r.json()).error);
     tracker = createTracker();
     out.append(tracker.element);
@@ -603,7 +644,7 @@ function renderResult(result) {
   picker.onchange = draw; draw();
   return section;
 }
-refresh();
+startSignIn().catch((err) => showNotice(`Sign-in is unavailable (${err.message}). Reload to try again.`));
 </script>
 </body>
 </html>

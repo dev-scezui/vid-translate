@@ -1,18 +1,26 @@
-import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 /**
  * Data access for users, plans and jobs, backed by Supabase (Postgres).
  * Uses the service-role key, so this must only ever run server-side.
- * Quota checks and signup limits run inside Postgres functions (see
+ * Account creation and quota checks run inside Postgres functions (see
  * supabase/migrations) so they stay correct with any number of app servers.
  */
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!url || !key) {
-  throw new Error("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (see README: Supabase setup)");
+const anonKey = process.env.SUPABASE_ANON_KEY;
+if (!url || !key || !anonKey) {
+  throw new Error("Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_ANON_KEY (see README: Supabase setup)");
 }
+// The anon key is sent to every browser, so refuse a secret key pasted in its place.
+const isServiceJwt = Buffer.from(anonKey.split(".")[1] ?? "", "base64url").toString().includes('"service_role"');
+if (anonKey === key || anonKey.startsWith("sb_secret_") || isServiceJwt) {
+  throw new Error("SUPABASE_ANON_KEY is a secret key. Use the anon (publishable) key.");
+}
+
+/** What the web page needs to sign users in. Both values are public. */
+export const publicConfig = { supabaseUrl: url, supabaseAnonKey: anonKey };
 
 export const supabase = createClient(url, key, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -36,9 +44,6 @@ async function q(promise) {
   return data;
 }
 
-export const hashKey = (apiKey) => crypto.createHash("sha256").update(apiKey).digest("hex");
-const newApiKey = () => `vt_${crypto.randomBytes(24).toString("base64url")}`;
-
 // ---- Plans -----------------------------------------------------------------
 
 export const listPlans = () =>
@@ -46,22 +51,11 @@ export const listPlans = () =>
 
 // ---- Users -----------------------------------------------------------------
 
-/** Create a user and return their API key (shown once; only the hash is stored). */
-export async function createUser(email, ip) {
-  const apiKey = newApiKey();
-  const user = await q(
-    supabase.rpc("create_user", {
-      p_email: email,
-      p_api_key_hash: hashKey(apiKey),
-      p_ip: ip ?? null,
-      p_max_per_ip: Number(process.env.SIGNUPS_PER_IP_PER_DAY ?? 3),
-    }),
-  );
-  return { user: { id: user.id, email: user.email, plan: user.plan, created_at: user.created_at }, apiKey };
+/** The account of a signed-in Google user, created on first use. `email` must be verified by Google. */
+export async function signInUser(authUserId, email) {
+  const user = await q(supabase.rpc("sign_in_user", { p_auth_user_id: authUserId, p_email: email }));
+  return { id: user.id, email: user.email, plan: user.plan, created_at: user.created_at };
 }
-
-export const getUserByApiKey = (apiKey) =>
-  q(supabase.from("users").select(USER_COLUMNS).eq("api_key_hash", hashKey(apiKey)).maybeSingle());
 
 export const getUserById = (id) =>
   q(supabase.from("users").select(USER_COLUMNS).eq("id", id).maybeSingle());
@@ -71,12 +65,6 @@ export const getUserByEmail = (email) =>
 
 export const setPlan = (userId, plan) =>
   q(supabase.from("users").update({ plan }).eq("id", userId).select(USER_COLUMNS).maybeSingle());
-
-export async function rotateApiKey(userId) {
-  const apiKey = newApiKey();
-  await q(supabase.from("users").update({ api_key_hash: hashKey(apiKey) }).eq("id", userId));
-  return apiKey;
-}
 
 export const getUsage = (userId) => q(supabase.rpc("get_usage", { p_user_id: userId }));
 
