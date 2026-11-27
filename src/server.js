@@ -13,6 +13,7 @@ import {
 } from "./store.js";
 import { requireAdmin, requireUser } from "./auth.js";
 import { billingRouter } from "./billing.js";
+import { runHealthChecks } from "./health.js";
 
 // Express 5 forwards errors from async handlers to the error middleware.
 const app = express();
@@ -61,7 +62,7 @@ function fileName(result, ext, track) {
  * body: { url, targetLanguage = "English", sourceLanguage? }
  *
  * Results are not stored, so they come back on this request:
- *  - Accept: text/event-stream -> Server-Sent Events: `job`, `status`, then `result` or `error`
+ *  - Accept: text/event-stream -> Server-Sent Events: `job`, `status` and `progress`, then `result` or `error`
  *  - otherwise waits and returns JSON { id, video, sourceLanguage, targetLanguage, segments }
  *  - ?format=srt|vtt|txt -> waits and returns that subtitle file as a download
  *    (&track=translation|original|bilingual, default translation)
@@ -100,7 +101,11 @@ app.post("/api/jobs", requireUser, async (req, res) => {
   const { id, result } = await createJob(
     req.user,
     { url: safeUrl, targetLanguage, sourceLanguage: sourceLanguage?.toLowerCase() ?? null },
-    { signal: abort.signal, onStatus: (status, meta) => sse && send("status", { status, video: meta?.video }) },
+    {
+      signal: abort.signal,
+      onStatus: (status, meta) => sse && send("status", { status, video: meta?.video }),
+      onProgress: (progress) => sse && send("progress", progress),
+    },
   );
 
   if (sse) {
@@ -112,7 +117,8 @@ app.post("/api/jobs", requireUser, async (req, res) => {
     streaming = true;
     send("job", { id, usage: await getUsage(req.user.id) });
     for (const [event, data] of pending.splice(0)) send(event, data);
-    const ping = setInterval(() => !res.writableEnded && res.write(": ping\n\n"), 15_000); // keeps proxies from timing out
+    // Keeps proxies from timing out, and tells the page the server is still there.
+    const ping = setInterval(() => !res.writableEnded && res.write(": ping\n\n"), 5_000);
     try {
       send("result", await result);
     } catch (err) {
@@ -217,6 +223,12 @@ app.post("/api/admin/users/:id/plan", requireAdmin, async (req, res) => {
   res.json({ user, usage: await getUsage(user.id) });
 });
 
+/** GET /api/admin/health -> whether each service works; ?live=1 also sends real test requests. */
+app.get("/api/admin/health", requireAdmin, async (req, res) => {
+  const report = await runHealthChecks({ live: req.query.live === "1" });
+  res.status(report.ok ? 200 : 503).json(report);
+});
+
 // ---- Ops --------------------------------------------------------------------
 
 app.get("/health", async (_req, res) => {
@@ -227,7 +239,9 @@ app.get("/health", async (_req, res) => {
     database: !(await supabase.from("plans").select("id").limit(1)).error,
     transcriptionKey: Boolean(config.transcription.apiKey),
     transcriptionEndpoint: config.transcription.baseURL,
-    anthropicKey: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+    translationProvider: config.translation.provider,
+    translationModel: config.translation.model,
+    translationKey: Boolean(config.translation.apiKey),
     stripe: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET),
   };
   const ok = deps.ytDlp && deps.ffmpeg && deps.database;
@@ -242,4 +256,6 @@ app.use((err, _req, res, _next) => {
 
 app.listen(config.port, () => {
   console.log(`vid-translate listening on http://localhost:${config.port}`);
+  console.log(`transcribe model: ${config.transcription.provider}:${config.transcription.model}`);
+  console.log(`translate model: ${config.translation.provider}:${config.translation.model}`);
 });

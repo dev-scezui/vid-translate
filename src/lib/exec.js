@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 
 /**
  * Run a command without a shell; resolves with stdout, rejects with stderr on non-zero exit.
- * Aborting `signal` kills the process.
+ * Aborting `signal` kills the process. `onLine` receives each stdout line as it arrives.
  */
-export function run(cmd, args, { timeoutMs = 15 * 60 * 1000, signal } = {}) {
+export function run(cmd, args, { timeoutMs = 15 * 60 * 1000, signal, onLine } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason ?? new Error("Aborted"));
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
@@ -12,7 +12,14 @@ export function run(cmd, args, { timeoutMs = 15 * 60 * 1000, signal } = {}) {
     let stderr = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
 
-    child.stdout.on("data", (d) => (stdout += d));
+    let partial = "";
+    child.stdout.on("data", (d) => {
+      stdout += d;
+      if (!onLine) return;
+      const lines = (partial + d).split(/\r?\n/);
+      partial = lines.pop();
+      lines.forEach(onLine);
+    });
     child.stderr.on("data", (d) => (stderr += d));
     child.on("error", (err) => {
       clearTimeout(timer);

@@ -35,6 +35,7 @@ services:
       whisper:
         condition: service_healthy
     environment:
+      TRANSCRIBE_PROVIDER: whisper     # overrides .env, so audio never leaves your servers
       TRANSCRIBE_BASE_URL: http://whisper:8000/v1
       TRANSCRIBE_API_KEY: not-needed   # speaches has no API key unless you set API_KEY on it
       TRANSCRIBE_MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}

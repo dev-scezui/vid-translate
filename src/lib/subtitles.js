@@ -3,11 +3,18 @@
  * them for ?format= downloads and the browser imports the same file from
  * /lib/subtitles.js.
  *
- * Segments look like { start, end, text, translation } (seconds).
+ * Segments look like { start, end, text, translation, speaker? } (seconds).
+ * With speaker labels, segments may overlap in time, and two people's lines can
+ * share one cue, each starting with a dash.
  */
 
 const MAX_CUE_CHARS = 84; // ~2 lines of 42, a common subtitle guideline
 const MAX_LINE_CHARS = 42;
+// Two speakers' lines share a cue if they talk at once, or trade short lines this fast.
+const MIN_OVERLAP_SEC = 0.5;
+const QUICK_GAP_SEC = 0.6;
+const QUICK_LEAD_SEC = 2; // how early the second line of a quick exchange may appear
+const MIN_CUE_SEC = 0.8;
 
 function pad(n, width = 2) {
   return String(n).padStart(width, "0");
@@ -131,7 +138,52 @@ export function toCues(segments, track = "translation") {
     }
     cues.push(...timed(seg, splitText(track === "original" ? original : translated)));
   }
-  return cues;
+  return cues.some((c) => c.speaker) ? dialogCues(cues) : cues;
+}
+
+/**
+ * Group lines that belong on screen together, in order of start time. A group is
+ * one line, or two lines by different speakers.
+ * @param {{start: number, end: number, speaker?: string}[]} items
+ * @param {(item: object) => string} textOf The text that would be shown.
+ * @returns {{start: number, end: number, items: object[]}[]}
+ */
+export function groupDialog(items, textOf) {
+  const groups = [];
+  for (const item of [...items].sort((a, b) => a.start - b.start)) {
+    const group = groups.at(-1);
+    if (group?.items.length === 1 && isDialog(group.items[0], item, textOf)) {
+      group.items.push(item);
+      group.end = Math.max(group.end, item.end);
+    } else {
+      groups.push({ start: item.start, end: item.end, items: [item] });
+    }
+  }
+  return groups;
+}
+
+function isDialog(a, b, textOf) {
+  if (!a.speaker || !b.speaker || a.speaker === b.speaker) return false;
+  const overlap = Math.min(a.end, b.end) - b.start;
+  if (overlap > 0 && overlap >= Math.min(MIN_OVERLAP_SEC, (b.end - b.start) / 2)) return true;
+  const short = (x) => textOf(x).length <= MAX_LINE_CHARS && !textOf(x).includes("\n");
+  return b.start - a.end <= QUICK_GAP_SEC && b.start - a.start <= QUICK_LEAD_SEC && short(a) && short(b);
+}
+
+function dialogCues(cues) {
+  const out = groupDialog(cues, (c) => c.text).map(({ start, end, items }) => ({
+    start,
+    end,
+    text: items.length > 1 ? items.map((c) => `- ${c.text}`).join("\n") : items[0].text,
+  }));
+  out.forEach((cue, i) => {
+    const next = out[i + 1]?.start ?? Infinity;
+    // Keep one-word cues readable, and take a cue down when the next one appears.
+    const longer = Math.max(cue.end, cue.start + MIN_CUE_SEC);
+    // Never lengthen a cue into the next one. Cut a real overlap only if enough time remains to read it.
+    cue.end = next - cue.start >= MIN_CUE_SEC ? Math.min(longer, next) : Math.max(cue.end, Math.min(longer, next));
+  });
+  return out;
 }
 
 /** Share a segment's time span across its pieces in proportion to their length. */
@@ -141,7 +193,7 @@ function timed(seg, pieces) {
   let t = seg.start;
   return items.map((p) => {
     const end = t + ((seg.end - seg.start) * p.weight) / total;
-    const cue = { start: t, end, text: p.text };
+    const cue = { start: t, end, text: p.text, ...(seg.speaker ? { speaker: seg.speaker } : {}) };
     t = end;
     return cue;
   });
@@ -162,12 +214,21 @@ export function toVtt(segments, track) {
 
 /** Plain text with a timestamp per segment, e.g. "[00:12] Hello there". */
 export function toTimestampedText(segments, track = "translation") {
-  return segments
-    .map((s) => {
-      const o = (s.text ?? "").trim();
-      const t = (s.translation ?? "").trim() || o;
-      const line = track === "original" ? o : track === "bilingual" && o !== t ? `${t}\n         ${o}` : t;
-      return `[${formatClock(s.start)}] ${line}`;
+  const textOf = (s) => {
+    const o = (s.text ?? "").trim();
+    return track === "original" ? o : (s.translation ?? "").trim() || o;
+  };
+  return groupDialog(segments, textOf)
+    .map(({ start, items }) => {
+      const stamp = `[${formatClock(start)}] `;
+      const indent = " ".repeat(stamp.length);
+      const dash = items.length > 1 ? "- " : "";
+      const lines = items.map((s) => {
+        const o = (s.text ?? "").trim();
+        const orig = track === "bilingual" && o !== textOf(s) ? `\n${indent}${" ".repeat(dash.length || 1)}${o}` : "";
+        return dash + textOf(s) + orig;
+      });
+      return stamp + lines.join(`\n${indent}`);
     })
     .join("\n");
 }

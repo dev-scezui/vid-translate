@@ -3,8 +3,27 @@ import path from "node:path";
 import { config } from "../config.js";
 import { run } from "../lib/exec.js";
 
+const PROGRESS_PREFIX = "vt-progress ";
+const PROGRESS_TEMPLATE = `download:${PROGRESS_PREFIX}${["downloaded_bytes", "total_bytes", "total_bytes_estimate", "speed", "fragment_index", "fragment_count"]
+  .map((field) => `%(progress.${field})s`)
+  .join(" ")}`;
+
+const megabytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+/** One yt-dlp progress line -> { fraction, detail }. Unknown fields arrive as "NA". */
+function parseProgress(line) {
+  const [done, total, estimate, speed, fragment, fragments] = line.slice(PROGRESS_PREFIX.length).split(" ").map(Number);
+  const size = total || estimate;
+  // Streamed (HLS/DASH) downloads may only know how many fragments there are.
+  const fraction = size ? done / size : fragments ? fragment / fragments : null;
+  let detail = megabytes(done || 0);
+  if (size) detail += ` of ${total ? "" : "about "}${megabytes(size)}`;
+  if (speed) detail += ` · ${megabytes(speed)}/s`;
+  return { fraction: fraction === null ? null : Math.min(1, fraction), detail };
+}
+
 function baseArgs() {
-  const args = ["--no-playlist", "--no-warnings", "--no-progress"];
+  const args = ["--no-playlist", "--no-warnings"];
   // Some platforms (Instagram, Facebook) rate-limit or require a session for
   // anonymous requests; a Netscape cookies.txt helps there.
   if (process.env.YT_DLP_COOKIES) args.push("--cookies", process.env.YT_DLP_COOKIES);
@@ -29,16 +48,28 @@ export async function getVideoInfo(url, signal) {
  * Download the media into `dir`. Prefers an audio-only stream (much smaller);
  * falls back to the full video when the site only serves muxed files.
  */
-export async function downloadMedia(url, dir, signal) {
+export async function downloadMedia(url, dir, signal, onProgress = () => {}) {
   await fs.mkdir(dir, { recursive: true });
+  let reportedAt = 0;
   const out = await run(config.ytDlpPath, [
     ...baseArgs(),
+    // --print silences yt-dlp, so progress has to be asked for explicitly.
+    "--progress", "--newline", "--progress-template", PROGRESS_TEMPLATE,
     "-f", "bestaudio/best",
     "-o", path.join(dir, "source.%(ext)s"),
     "--print", "after_move:filepath",
     url,
-  ], { signal });
-  const file = out.trim().split("\n").pop();
-  if (!file) throw new Error("yt-dlp did not report a downloaded file");
+  ], {
+    signal,
+    onLine: (line) => {
+      if (!line.startsWith(PROGRESS_PREFIX)) return;
+      const progress = parseProgress(line);
+      if (Date.now() - reportedAt < 500 && progress.fraction !== 1) return;
+      reportedAt = Date.now();
+      onProgress(progress);
+    },
+  });
+  const file = out.trim().split("\n").pop()?.trim();
+  if (!file || file.startsWith(PROGRESS_PREFIX)) throw new Error("yt-dlp did not report a downloaded file");
   return file;
 }

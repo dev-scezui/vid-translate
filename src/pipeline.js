@@ -31,10 +31,12 @@ setInterval(() => {
  * Reserve one translation from the user's quota (throws 402 when used up), then queue the job.
  * @param {object} user
  * @param {{url: string, targetLanguage: string, sourceLanguage: string|null}} input
- * @param {{onStatus?: (status: string, info?: object) => void, signal?: AbortSignal}} hooks
+ * @param {{onStatus?: (status: string, info?: object) => void, onProgress?: (progress: object) => void, signal?: AbortSignal}} hooks
+ *   onStatus fires when a stage starts. onProgress reports movement within it:
+ *   { stage, fraction?: number|null, detail?: string, warning?: string }.
  * @returns {Promise<{id: string, result: Promise<object>}>} result rejects if the job fails.
  */
-export async function createJob(user, input, { onStatus = () => {}, signal } = {}) {
+export async function createJob(user, input, { onStatus = () => {}, onProgress = () => {}, signal } = {}) {
   const id = crypto.randomUUID();
   const { planName, maxVideoSec, historyDays } = await reserveJob(user.id, id, { url: input.url, targetLanguage: input.targetLanguage });
   const limits = [maxVideoSec, config.maxDurationSec].filter(Boolean);
@@ -44,7 +46,7 @@ export async function createJob(user, input, { onStatus = () => {}, signal } = {
   result.catch(() => {}); // callers await it; avoid unhandled-rejection noise if they don't
 
   queue.push({
-    id, userId: user.id, input, planName, historyDays, onStatus, signal, resolve, reject,
+    id, userId: user.id, input, planName, historyDays, onStatus, onProgress, signal, resolve, reject,
     maxVideoSec: limits.length ? Math.min(...limits) : null,
   });
   onStatus("queued");
@@ -61,16 +63,25 @@ function pump() {
       pump();
     });
   }
+  queue.forEach((job, i) =>
+    job.onProgress({ stage: "queued", fraction: null, detail: `Waiting for a free slot · number ${i + 1} in line` }),
+  );
 }
 
 async function runJob(job) {
   const dir = path.join(config.tmpDir, job.id);
   const { url, targetLanguage, sourceLanguage } = job.input;
   const { signal } = job;
+  let stage = "queued";
   const step = async (status, meta = {}) => {
     if (signal?.aborted) throw Object.assign(new Error("Cancelled: the client disconnected"), { expected: true });
+    stage = status;
     job.onStatus(status, meta);
     await updateJob(job.id, { status, ...meta });
+  };
+  const onProgress = (progress) => {
+    if (progress.warning) console.warn(`[job ${job.id}] ${progress.warning}`);
+    job.onProgress({ stage, ...progress });
   };
 
   try {
@@ -79,10 +90,11 @@ async function runJob(job) {
     checkLength(job, video.durationSec);
 
     await step("downloading", { video });
-    const media = await downloadMedia(url, dir, signal);
+    const media = await downloadMedia(url, dir, signal, onProgress);
 
     await step("extracting_audio");
-    const audio = await extractAudio(media, dir, signal);
+    const mediaSec = video.durationSec ?? (await getDuration(media).catch(() => 0));
+    const audio = await extractAudio(media, dir, signal, { durationSec: mediaSec, onProgress });
     await fs.rm(media, { force: true });
     const audioSec = await getDuration(audio);
     // Some sites don't report a duration up front; use the audio's length instead.
@@ -90,14 +102,16 @@ async function runJob(job) {
     checkLength(job, video.durationSec);
 
     await step("transcribing", { video, duration_sec: video.durationSec });
-    const chunks = await splitForUpload(audio, dir, config.transcription.maxUploadBytes, audioSec, signal);
-    const transcript = await transcribe(chunks, { language: sourceLanguage ?? undefined, signal });
+    const { maxUploadBytes, maxChunkSec } = config.transcription;
+    const chunks = await splitForUpload(audio, dir, maxUploadBytes, audioSec, signal, { maxSec: maxChunkSec });
+    const transcript = await transcribe(chunks, { language: sourceLanguage ?? undefined, signal, onProgress });
 
     await step("translating");
     const segments = await translateSegments(transcript.segments, {
       targetLanguage,
       sourceLanguage: sourceLanguage ?? transcript.language ?? undefined,
       signal,
+      onProgress,
     });
 
     if (signal?.aborted) throw Object.assign(new Error("Cancelled: the client disconnected"), { expected: true });

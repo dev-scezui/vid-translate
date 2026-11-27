@@ -3,9 +3,9 @@
 An Express API that takes a public video link (TikTok, YouTube, Instagram, Facebook, Threads, X, Vimeo, Reddit, and the [1,800+ sites yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)), then:
 
 1. **Downloads** the media with `yt-dlp` (it grabs an audio-only stream when the site has one)
-2. **Extracts the audio** with `ffmpeg` (mono, 16 kHz, 32 kbps MP3, about 14 MB per hour)
+2. **Extracts the audio** with `ffmpeg` (mono, 16 kHz, 32 kbps MP3, about 14 MB per hour), cutting low rumble and boosting quiet speech (see `AUDIO_CLEANUP` under [Configuration](#configuration))
 3. **Transcribes** it with Whisper, with timestamps. It uses Groq's hosted Whisper by default, or your own self-hosted Whisper server (see [Docker](#docker)), or any OpenAI-compatible speech-to-text API
-4. **Translates** it line by line with Claude, keeping each line's timing
+4. **Translates** it line by line with Claude or Gemini (see [Translation provider](#translation-provider)), keeping each line's timing
 5. **Returns** the result as timestamped text or as downloadable subtitles (`.srt`, `.vtt`, `.txt`)
 
 **Privacy by plan:**
@@ -19,7 +19,7 @@ The database also keeps job metadata (status, video title, duration) for usage l
 - Node.js 20+
 - A [Supabase](https://supabase.com) project (the free tier is fine to start)
 - [`yt-dlp`](https://github.com/yt-dlp/yt-dlp#installation) and `ffmpeg` on `PATH`. Keep yt-dlp updated (`yt-dlp -U`): sites change often.
-- An Anthropic API key (for translation) and a [Groq API key](https://console.groq.com/keys) (for transcription). You don't need the Groq key if you self-host Whisper.
+- An Anthropic or [Gemini](https://aistudio.google.com/apikey) API key (for translation) and a [Groq API key](https://console.groq.com/keys) (for transcription). You don't need the Groq key if you self-host Whisper.
 
 Or skip the local installs and use Docker (see [Docker](#docker)).
 
@@ -61,11 +61,37 @@ The service-role key bypasses row-level security, so keep it on the server only.
 
 ```bash
 npm install
-cp .env.example .env   # fill in the Supabase, Anthropic and transcription keys, plus ADMIN_TOKEN
+cp .env.example .env   # fill in the Supabase, translation and transcription keys, plus ADMIN_TOKEN
 npm run dev
 ```
 
 Open http://localhost:3000 for a simple web UI, or call the API.
+
+## Speakers and overlapping dialog
+
+Whisper writes a single stream of text, so when two people talk at once, their lines get mixed or one is lost. Set `TRANSCRIBE_PROVIDER=gemini` (with `GEMINI_API_KEY`) to transcribe with `gemini-3.5-transcribe`, which labels who is speaking:
+
+- Lines that two people say at the same time, or trade in quick succession, share one subtitle cue, each starting with a dash. This applies to `.srt`, `.vtt`, `.txt` and the web UI.
+- Each JSON segment also has a `speaker` label. Labels only tell voices apart; they can be wrong, and they don't carry over between parts of a long video.
+- Google's documentation doesn't say how overlapping speech is handled, so check the results on your own videos. It marks telling apart three or more speakers as experimental.
+- Audio longer than 25 minutes is split into parts. The `sourceLanguage` hint isn't sent to the transcriber, and without one the result's `sourceLanguage` is `null`.
+- The privacy note under [Translation provider](#translation-provider) applies to the audio too: on the free tier, Google uses it to improve its products.
+
+## Translation provider
+
+The app translates with Claude or Gemini. Each has its own request flow in `src/services/translators/`; the prompt, segment alignment and retry of missing lines are shared.
+
+| Keys set in `.env` | Provider used |
+|---|---|
+| `ANTHROPIC_API_KEY` only | Claude |
+| `GEMINI_API_KEY` only | Gemini |
+| Both | Claude, unless `TRANSLATE_PROVIDER=gemini` |
+
+`TRANSLATE_PROVIDER` (`claude` or `gemini`) always wins over the keys. The server prints the provider and model at startup, and `GET /health` shows them.
+
+- **Claude:** up to 4 requests in parallel per job.
+- **Gemini:** called through Google's [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai), up to 2 requests in parallel per job, with extra retries for rate limits (a used-up daily quota fails at once).
+- **Privacy:** on Gemini's free tier, Google uses the content to improve its products. Use a paid key if you promise users their transcripts aren't kept.
 
 ## Plans and limits
 
@@ -214,10 +240,15 @@ curl -X POST 'localhost:3000/api/jobs?format=srt' \
 
 - `job`: `{ id, usage }`
 - `status`: one per step (`queued`, `fetching_info`, `downloading`, `extracting_audio`, `transcribing`, `translating`)
+- `progress`: `{ stage, fraction?, detail?, warning? }`, movement within a step. `fraction` is 0 to 1, or `null` when the step can't be measured. `warning` reports a slow or rate-limited service being retried
 - `result`: the same JSON as above, or `error`: `{ error }`
 - `usage`: the updated quota
 
-A comment line is sent every 15 seconds so proxies keep the connection open.
+A comment line is sent every 5 seconds so proxies keep the connection open. The web UI warns if nothing arrives for 20 seconds.
+
+**What each progress bar measures:** downloading counts bytes, extracting audio counts seconds converted, translating counts lines as the model streams them, and transcribing counts the parts of long audio (a single-part file has no percentage, because the API reports nothing while it works). Reading the link has no percentage either.
+
+Calls to the transcription and translation APIs are retried when they are rate-limited, overloaded or silent for too long, and each retry is reported. If a quota is used up (for example a daily free-tier limit), the job fails at once with that message.
 
 If the client disconnects before the result is ready, the job is cancelled and the translation is refunded. Since nothing is stored, a dropped connection loses the result, so long videos are safer over the event stream. If a job fails, you get `422` with the error, and the translation is refunded.
 
@@ -244,6 +275,16 @@ These need `Authorization: Bearer $ADMIN_TOKEN`.
 
 - `GET /api/admin/users?email=...` looks up a user and their usage.
 - `POST /api/admin/users/:id/plan` with `{ "plan": "pro" }` changes a user's plan.
+- `GET /api/admin/health` reports whether each service works (see [Health check](#health-check)). Returns `503` if any check fails.
+
+### Health check
+
+```bash
+npm run health              # read-only checks, nothing billed
+npm run health -- --live    # also sends one short translation and 1 second of audio
+```
+
+It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, the transcription API, Claude, Gemini and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
 
 ### `GET /health`
 
@@ -255,18 +296,25 @@ See `.env.example`. The main settings:
 
 | Variable | Default | |
 |---|---|---|
+| `TRANSCRIBE_PROVIDER` | `whisper` | `gemini` labels speakers (see [Speakers and overlapping dialog](#speakers-and-overlapping-dialog)). The other `TRANSCRIBE_*` settings apply only to `whisper` |
+| `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.5-transcribe` | Transcription model when using Gemini |
 | `GROQ_API_KEY` | (none) | Transcription key for the default provider (Groq) |
 | `TRANSCRIBE_BASE_URL` | `https://api.groq.com/openai/v1` | Any OpenAI-compatible speech-to-text API, for example `https://api.openai.com/v1` |
 | `TRANSCRIBE_API_KEY` | `GROQ_API_KEY` | Key for a non-Groq provider |
 | `TRANSCRIBE_MODEL` | `whisper-large-v3-turbo` | Must support `verbose_json` for line-level timestamps (Groq `whisper-large-v3*`, OpenAI `whisper-1`, faster-whisper models). OpenAI's `gpt-4o-*-transcribe` works, but gives one cue per 10-minute chunk |
 | `TRANSCRIBE_EXTRA_FIELDS` | (none) | JSON object of extra form fields to send. The self-hosted compose file sets `{"without_timestamps":"false"}` |
 | `WHISPER_MODEL` / `WHISPER_IMAGE_TAG` | `Systran/faster-whisper-small` / `0.9.0-rc.3-cpu` | Only used by `compose.whisper.yaml` |
-| `CLAUDE_MODEL` | `claude-opus-5-5` | Translation model |
+| `TRANSLATE_PROVIDER` | follows the keys | `claude` or `gemini` (see [Translation provider](#translation-provider)) |
+| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | (none) | Translation key; one is required |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | Translation model when using Claude |
 | `CLAUDE_EFFORT` | `medium` | `low` is cheaper and faster for casual clips |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Translation model when using Gemini |
+| `GEMINI_REASONING_EFFORT` | (model default) | For example `low` |
 | `ADMIN_TOKEN` | (none) | Required for the admin endpoints |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | (none) | Required |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | (none) | Billing. Without them, paid plans can't be bought |
 | `APP_URL` | `http://localhost:3000` | Where Checkout and the portal send users back to |
+| `AUDIO_CLEANUP` | `light` | Audio processing before transcription. `light` cuts rumble below 80 Hz and boosts quiet speech. `denoise` also reduces steady noise such as hiss or fans; speech models often do worse on denoised audio, so compare on your own videos first. `off` skips both |
 | `MAX_DURATION_SEC` | `3600` | A global cap on video length, applied on top of each plan's limit |
 | `MAX_CONCURRENT_JOBS` | `2` | |
 | `YT_DLP_COOKIES` | (none) | A cookies.txt file, which helps with Instagram and Facebook |
@@ -274,6 +322,6 @@ See `.env.example`. The main settings:
 ## Notes
 
 - **Only public videos.** Instagram and Facebook sometimes block anonymous downloads from server or datacenter IPs. If they fail, set `YT_DLP_COOKIES`.
-- **Long audio** is split into 10-minute chunks to stay under the 25 MB upload limit, and timestamps are re-based across chunks.
+- **Long audio** is split into chunks, and timestamps are re-based across them: 10-minute chunks to stay under Whisper's 25 MB upload limit, or 25-minute chunks for Gemini's length limit.
 - **SSRF protection:** only public `http(s)` URLs are accepted, and hosts that resolve to private or loopback addresses are rejected.
 - Respect each platform's terms of service and copyright when downloading content.
