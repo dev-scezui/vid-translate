@@ -75,7 +75,7 @@ Accounts made before Google sign-in keep their plan, usage, history and subscrip
 
 ```bash
 npm install
-cp .env.example .env   # fill in the Supabase, translation and transcription keys, plus ADMIN_TOKEN
+cp .env.example .env   # fill in the Supabase, translation and transcription keys, plus ADMIN_USERNAME and ADMIN_PASSWORD
 npm run dev
 ```
 
@@ -83,13 +83,42 @@ Open http://localhost:3000 for a simple web UI, or call the API.
 
 `npm test` runs the unit tests. They make no calls to transcription or translation APIs.
 
+## Admin dashboard
+
+A page for choosing which models translate and transcribe. Nothing on the site links to it.
+
+1. In `.env`, set `ADMIN_USERNAME` and `ADMIN_PASSWORD` (at least 12 characters). Pick your own `ADMIN_PATH` too: the default, `l0g1n--`, is public in this repository.
+2. Restart the server. It prints the dashboard's address, for example `http://localhost:3000/l0g1n--/`.
+3. Sign in. A session lasts 12 hours, and changing the password signs every session out.
+
+**Models.** For each task (translation and transcription), the dashboard lists the models you can switch between. They're rows in the `models` table.
+
+- **Use** makes a model the one new jobs get. Every server picks up the switch within 30 seconds; a job that is already running finishes on the model it started with.
+- **Check** asks the provider whether it accepts the key and offers that model. It only reads the provider's model list, so nothing is billed.
+- **Add** takes any model id the provider offers. A translation model can also have a reasoning effort (`low`, `medium`, `high`); leave it empty for the model's default.
+- API keys stay in `.env`. A model whose provider has no key can't be chosen.
+
+**Before you choose a model** for a task, the server behaves as it did before: it uses the older `.env` settings if they're set (`TRANSLATE_PROVIDER`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `GEMINI_MODEL`, `GEMINI_REASONING_EFFORT`, `TRANSCRIBE_PROVIDER`, `GEMINI_TRANSCRIBE_MODEL`). Otherwise it translates with Claude when its key is set (Gemini when only Gemini's is) and transcribes with Groq's `whisper-large-v3-turbo`. Once you choose a model, those settings no longer apply, and the server says at startup which ones you can delete. Until the `models` migration has run, jobs use these defaults too.
+
+**`TRANSCRIBE_MODEL`** fixes transcription to one Whisper model, whatever the dashboard says. The self-hosted compose file sets it, so audio stays on your servers.
+
+**Security.** The secret path only keeps the page out of sight. The protection comes from the rest:
+
+- the password, compared in constant time
+- at most 5 sign-in attempts per IP address in 15 minutes, counting successful ones, so guessing past the limit can't reveal the right password
+- a signed session cookie, `HttpOnly` and `SameSite=Strict`, and `Secure` when `APP_URL` starts with `https://`
+- a request header that the dashboard sends and other sites can't, so a signed-in browser can't be made to change anything from elsewhere
+- a page that loads nothing from other sites (so its address never leaks in a `Referer` header), can't be framed, and asks search engines not to index it
+
+Behind a reverse proxy, every request arrives from the proxy's address, so the sign-in limit counts everyone together: 5 attempts per 15 minutes in total.
+
 ## Subtitle timing
 
 Whisper's segment times are loose: a segment can start during the silence before it and run up to 30 seconds. The app also asks for word timestamps and re-cuts the text at pauses and sentence ends. The text, with its punctuation, still comes from the segments, and the words supply only the timing. A segment whose words don't match its text keeps Whisper's timing, and so does every segment if the server returns no word timestamps.
 
 ## Speakers and overlapping dialog
 
-Whisper writes a single stream of text, so when two people talk at once, their lines get mixed or one is lost. Set `TRANSCRIBE_PROVIDER=gemini` (with `GEMINI_API_KEY`) to transcribe with `gemini-3.5-transcribe`, which labels who is speaking:
+Whisper writes a single stream of text, so when two people talk at once, their lines get mixed or one is lost. Choose `gemini-3.5-transcribe` for transcription in the [admin dashboard](#admin-dashboard) (with `GEMINI_API_KEY` set). It labels who is speaking:
 
 - Lines that two people say at the same time, or trade in quick succession, share one subtitle cue, each starting with a dash. This applies to `.srt`, `.vtt`, `.txt` and the web UI.
 - Each JSON segment also has a `speaker` label. Labels only tell voices apart; they can be wrong, and they don't carry over between parts of a long video.
@@ -99,15 +128,7 @@ Whisper writes a single stream of text, so when two people talk at once, their l
 
 ## Translation provider
 
-The app translates with Claude or Gemini. Each has its own request flow in `src/services/translators/`; the prompt, segment alignment and retry of missing lines are shared.
-
-| Keys set in `.env` | Provider used |
-|---|---|
-| `ANTHROPIC_API_KEY` only | Claude |
-| `GEMINI_API_KEY` only | Gemini |
-| Both | Claude, unless `TRANSLATE_PROVIDER=gemini` |
-
-`TRANSLATE_PROVIDER` (`claude` or `gemini`) always wins over the keys. The server prints the provider and model at startup, and `GET /health` shows them.
+The app translates with Claude or Gemini. Each has its own request flow in `src/services/translators/`; the prompt, segment alignment and retry of missing lines are shared. Which model translates is chosen in the [admin dashboard](#admin-dashboard). The server prints the models at startup, and `GET /health` shows them.
 
 - **Claude:** up to 4 requests in parallel per job.
 - **Gemini:** called through Google's [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai), up to 2 requests in parallel per job, with extra retries for rate limits (a used-up daily quota fails at once).
@@ -118,11 +139,11 @@ The app translates with Claude or Gemini. Each has its own request flow in `src/
 
 Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets two limits:
 
-| Plan | Longest video | Translations per month | History |
-|---|---|---|---|
-| `free` (the default for new accounts) | 3 min | 5 | none (nothing stored) |
-| `pro` | 30 min | 200 | kept 90 days |
-| `business` | 2 h | 2,000 | kept 365 days |
+| Plan | Longest video | Translations per month | History | Ads |
+|---|---|---|---|---|
+| `free` (the default for new accounts) | 3 min | 5 | none (nothing stored) | yes, once [set up](#ads-free-plan) |
+| `pro` | 30 min | 200 | kept 90 days | no |
+| `business` | 2 h | 2,000 | kept 365 days | no |
 
 The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
 
@@ -183,6 +204,25 @@ Then subscribe through the UI using the test card `4242 4242 4242 4242`, any fut
 - If the webhook fails (for example, a price ID isn't linked to a plan), it returns `500` and Stripe retries for up to 3 days.
 - A user with an active subscription who tries to check out again is sent to the portal instead, so nobody gets billed twice.
 
+## Ads (Free plan)
+
+Users on plans with `plans.show_ads` (only `free`, by default) see one Google AdSense unit, below the progress and result area. Paid plans and signed-out visitors see no ads, and their pages never load the AdSense script. Paid plan cards list "No ads" as a feature.
+
+1. **Apply to AdSense** at [adsense.google.com](https://adsense.google.com) with your public domain. AdSense won't approve a site without a privacy policy and terms, so finish `public/privacy.html` and `public/terms.html` first (see below). Approval can take days to weeks.
+2. **Create an ad unit.** Under **Ads → By ad unit**, create a **Display ad** (responsive). From its code, copy `data-ad-client` into `ADSENSE_CLIENT` and `data-ad-slot` into `ADSENSE_SLOT`, then restart the server.
+3. **Turn off Auto ads** for the site (**Ads → By site**). Otherwise AdSense places extra ads anywhere on the page.
+4. **Set up consent.** Under **Privacy & messaging**, publish a **European regulations** message. Google requires a certified consent banner for visitors from the EEA, the UK and Switzerland, and this one needs no code.
+5. **Check `ads.txt`.** The server answers `/ads.txt` from `ADSENSE_CLIENT`. AdSense checks it, and may hold back ads until it finds it.
+
+Notes:
+
+- **Previewing locally:** AdSense doesn't serve ads on `localhost`, and serves none at all before your site is approved. Set `ADS_PREVIEW=1` to show a placeholder of the same size where the ad goes, without loading AdSense. It overrides `ADSENSE_CLIENT`, so remove it before you deploy. The server logs which ad mode it started in.
+- Run on `localhost`, the unit is marked as a test ad (`data-adtest="on"`), so testing doesn't earn money or count as invalid clicks. Never click ads on your live site yourself, since AdSense can close your account for it.
+- If an ad blocker blocks the script, or AdSense has no ad to show, the slot is hidden.
+- To show ads on another plan, or stop them on Free, change `show_ads` in the `plans` table.
+
+**Privacy Policy and Terms.** `public/privacy.html` and `public/terms.html` are served at `/privacy` and `/terms`, and linked from the footer and the sign-in card. Google's OAuth consent screen also asks for these links before you publish it. Fill in the highlighted placeholders (your name or business, contact email, governing law) before going live. The privacy page describes the current setup (Gemini on its free tier for transcription and translation, Supabase, Stripe, AdSense), so update it if you change providers or move to a paid Gemini key. These pages are a starting point, not legal advice.
+
 ## Scaling
 
 The app servers keep no state, so you can run as many as you like behind a load balancer:
@@ -199,11 +239,11 @@ Send the signed-in user's Supabase access token as `Authorization: Bearer <token
 
 ### `GET /api/config`
 
-Public. Returns `{ supabaseUrl, supabaseAnonKey }`, which a client needs to [sign in with Google](https://supabase.com/docs/guides/auth/social-login/auth-google).
+Public. Returns `{ supabaseUrl, supabaseAnonKey, ads }`. A client needs the first two to [sign in with Google](https://supabase.com/docs/guides/auth/social-login/auth-google). `ads` is `{ client, slot }`, the AdSense unit, `{ preview: true }` with `ADS_PREVIEW`, or `null` when ads are off.
 
 ### `GET /api/me`
 
-Shows your plan and usage: `used`, `remaining`, `maxVideoSec`, `minutesProcessed`, `resetsAt`.
+Shows your plan and usage: `used`, `remaining`, `maxVideoSec`, `minutesProcessed`, `resetsAt`, and `showAds` (whether this plan shows ads).
 
 ### `GET /api/plans`
 
@@ -306,11 +346,19 @@ Only the user who created a job can read it.
 
 ### Admin endpoints
 
-These need `Authorization: Bearer $ADMIN_TOKEN`.
+These need `Authorization: Bearer $ADMIN_TOKEN`, or a signed-in admin dashboard session.
 
 - `GET /api/admin/users?email=...` looks up a user and their usage.
 - `POST /api/admin/users/:id/plan` with `{ "plan": "pro" }` changes a user's plan.
 - `GET /api/admin/health` reports whether each service works (see [Health check](#health-check)). Returns `503` if any check fails.
+- `GET /api/admin/models` lists the models, which one each task uses now and where that choice comes from (`inUse.<task>.source`: `dashboard`, `default` or `locked`), and which providers have a key.
+- `POST /api/admin/models` with `{ "task": "translation", "provider": "gemini", "model": "gemini-3.6-flash", "effort": "medium" }` adds a model. `task` is `translation` (providers `claude`, `gemini`) or `transcription` (`whisper`, `gemini`); `effort` is optional and only for translation.
+- `POST /api/admin/models/:id/activate` makes new jobs use that model. `409` if its provider has no key, or for transcription while `TRANSCRIBE_MODEL` is set.
+- `PATCH /api/admin/models/:id` with `{ "effort": "low" }` (or `""` for the model's default) changes a translation model's effort.
+- `GET /api/admin/models/:id/check` asks the provider whether it accepts the key and offers the model. Nothing is billed.
+- `DELETE /api/admin/models/:id` removes a model. `409` for the one in use.
+
+The [admin dashboard](#admin-dashboard) calls the same endpoints with its session cookie instead of the token.
 
 ### Health check
 
@@ -319,11 +367,11 @@ npm run health              # read-only checks, nothing billed
 npm run health -- --live    # also sends one short translation and 1 second of audio
 ```
 
-It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, Google sign-in, the transcription API, Claude, Gemini and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
+It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, Google sign-in, which models are in use, the transcription model, Claude, Gemini and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
 
 ### `GET /health`
 
-Shows whether yt-dlp and ffmpeg are installed and whether the API keys are set.
+Shows whether yt-dlp and ffmpeg are installed, which models are in use, and whether their API keys are set.
 
 ## Configuration
 
@@ -331,24 +379,21 @@ See `.env.example`. The main settings:
 
 | Variable | Default | |
 |---|---|---|
-| `TRANSCRIBE_PROVIDER` | `whisper` | `gemini` labels speakers (see [Speakers and overlapping dialog](#speakers-and-overlapping-dialog)). The other `TRANSCRIBE_*` settings apply only to `whisper` |
-| `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.5-transcribe` | Transcription model when using Gemini |
-| `GROQ_API_KEY` | (none) | Transcription key for the default provider (Groq) |
-| `TRANSCRIBE_BASE_URL` | `https://api.groq.com/openai/v1` | Any OpenAI-compatible speech-to-text API, for example `https://api.openai.com/v1` |
-| `TRANSCRIBE_API_KEY` | `GROQ_API_KEY` | Key for a non-Groq provider |
-| `TRANSCRIBE_MODEL` | `whisper-large-v3-turbo` | Must support `verbose_json` for line-level timestamps (Groq `whisper-large-v3*`, OpenAI `whisper-1`, faster-whisper models). OpenAI's `gpt-4o-*-transcribe` works, but gives one cue per 10-minute chunk |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | (none) | Sign-in for the [admin dashboard](#admin-dashboard), which chooses the models. Without them, the dashboard is off |
+| `ADMIN_PATH` | `l0g1n--` | Where the dashboard is served. Pick your own |
+| `ADMIN_TOKEN` | (none) | Bearer token for the admin endpoints, for scripts |
+| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | (none) | Translation keys; at least one is required. Gemini's also enables speaker-labelled transcription |
+| `GROQ_API_KEY` | (none) | Key for Whisper transcription on Groq (the default) |
+| `TRANSCRIBE_BASE_URL` | `https://api.groq.com/openai/v1` | Where Whisper models run: any OpenAI-compatible speech-to-text API, for example `https://api.openai.com/v1`. A Whisper model must support `verbose_json` for line-level timestamps (Groq `whisper-large-v3*`, OpenAI `whisper-1`, faster-whisper models). OpenAI's `gpt-4o-*-transcribe` works, but gives one cue per 10-minute chunk |
+| `TRANSCRIBE_API_KEY` | `GROQ_API_KEY` | Key for a non-Groq Whisper provider |
+| `TRANSCRIBE_MODEL` | (none) | Fixes transcription to this Whisper model, whatever the dashboard says. Set by `compose.whisper.yaml` |
 | `TRANSCRIBE_EXTRA_FIELDS` | (none) | JSON object of extra form fields to send. The self-hosted compose file sets `{"without_timestamps":"false"}` |
 | `WHISPER_MODEL` / `WHISPER_IMAGE_TAG` | `Systran/faster-whisper-small` / `0.9.0-rc.3-cpu` | Only used by `compose.whisper.yaml` |
-| `TRANSLATE_PROVIDER` | follows the keys | `claude` or `gemini` (see [Translation provider](#translation-provider)) |
-| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | (none) | Translation key; one is required |
-| `CLAUDE_MODEL` | `claude-opus-5-5` | Translation model when using Claude |
-| `CLAUDE_EFFORT` | `medium` | `low` is cheaper and faster for casual clips |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | Translation model when using Gemini |
-| `GEMINI_REASONING_EFFORT` | (model default) | For example `low` |
-| `ADMIN_TOKEN` | (none) | Required for the admin endpoints |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` | (none) | Required |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | (none) | Billing. Without them, paid plans can't be bought |
 | `APP_URL` | `http://localhost:3000` | Where Checkout and the portal send users back to |
+| `ADSENSE_CLIENT` / `ADSENSE_SLOT` | (none) | The AdSense ad unit shown on the Free plan (see [Ads](#ads-free-plan)). Without them, no ads are shown |
+| `ADS_PREVIEW` | (off) | `1` shows a placeholder where the ad goes, to check the layout locally |
 | `AUDIO_CLEANUP` | `light` | Audio processing before transcription. `light` cuts rumble below 80 Hz and boosts quiet speech. `denoise` also reduces steady noise such as hiss or fans; speech models often do worse on denoised audio, so compare on your own videos first. `off` skips both |
 | `MAX_DURATION_SEC` | `3600` | A global cap on video length, applied on top of each plan's limit |
 | `MAX_CONCURRENT_JOBS` | `2` | |

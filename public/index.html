@@ -41,6 +41,7 @@
   h1, h2, h3 { font-family:var(--display); line-height:1.15; text-wrap:balance; }
   h2 { font-size:1.375rem; font-weight:600; margin:0 0 .75rem; }
   p { text-wrap:pretty; }
+  a { color:inherit; text-underline-offset:.2em; }
   :focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
   ::selection { background:var(--primary); color:var(--on-primary); }
   .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
@@ -171,6 +172,14 @@
   .plan li { padding:.3rem 0; border-top:1px solid var(--line); }
   .plan button { margin-top:auto; }
 
+  /* ---- Ad (plans with ads) and footer ---------------------------------- */
+  .ad { padding-top:.75rem; border-top:1px solid var(--line); }
+  .ad-label { margin:0 0 .5rem; color:var(--muted); font-size:.75rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
+  .ad ins { display:block; min-height:90px; }
+  .ad:has(ins[data-ad-status="unfilled"]) { display:none; } /* no ad to show */
+  .ad-preview { display:grid; place-items:center; min-height:250px; padding:1rem; border:2px dashed var(--line-strong); border-radius:var(--radius-sm); background:var(--sunken); color:var(--muted); font-size:.875rem; text-align:center; text-wrap:balance; }
+  .foot { display:flex; flex-wrap:wrap; gap:.5rem 1.25rem; margin-top:4rem; padding-top:1.25rem; border-top:1px solid var(--line); color:var(--muted); font-size:.875rem; }
+
   /* ---- Dialog ---------------------------------------------------------- */
   dialog { width:min(28rem, calc(100% - 2rem)); padding:1.5rem; color:var(--fg); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); }
   dialog:modal { overscroll-behavior:contain; }
@@ -208,7 +217,7 @@
     <p class="notice" id="notice" role="status" hidden></p>
     <div id="account" class="account" aria-live="polite"></div>
     <section id="signin" class="card signin" aria-label="Sign in" hidden>
-      <p>Sign in with your Google account to start translating. New accounts begin on the free plan.</p>
+      <p>Sign in with your Google account to start translating. New accounts begin on the free plan. By continuing, you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
       <button type="button" class="primary" id="google">Continue with Google</button>
     </section>
     <form id="f" class="card translate" aria-label="Translate a video" hidden>
@@ -257,12 +266,19 @@
     </form>
     <p class="status" id="status" role="status"></p>
     <div id="out"></div>
+    <aside id="ad" class="ad block" aria-label="Advertisement" hidden>
+      <p class="ad-label">Advertisements</p>
+    </aside>
     <div id="history" class="block" hidden></div>
     <div class="plans-area block">
       <h2>Plans</h2>
       <div class="plans" id="plans" hidden></div>
     </div>
   </main>
+  <footer class="foot">
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Service</a>
+  </footer>
 </div>
 <script src="/lib/supabase.js"></script>
 <script type="module">
@@ -318,7 +334,32 @@ function showUsage(u) {
   actions.append(button("Sign out", signOut, "small"));
   accountEl.replaceChildren(el("span", { className: "chip", textContent: `${u.planName} plan` }), el("span", { textContent: `${account?.email} · ${line}` }), actions);
   renderPlans();
+  showAd(Boolean(u.showAds));
   if (historyEnabled !== Boolean(u.historyDays)) { historyEnabled = Boolean(u.historyDays); loadHistory(); }
+}
+
+// ---- Ads (plans with showAds, when AdSense is set up) ----
+const adEl = document.getElementById("ad");
+let ads = null; // { client, slot } from /api/config, or null when ads are off
+let adLoaded = false;
+/** Show or hide the ad. AdSense is loaded on first show only, so other plans never load it. */
+function showAd(show) {
+  adEl.hidden = !(show && ads);
+  if (adEl.hidden || adLoaded) return;
+  adLoaded = true;
+  if (ads.preview) {
+    adEl.append(el("div", { className: "ad-preview", textContent: "Ad preview: on the live site, a Google ad appears here for Free-plan users. Real ads vary from about 90 to 280 px tall." }));
+    return;
+  }
+  const unit = el("ins", { className: "adsbygoogle" });
+  Object.assign(unit.dataset, { adClient: ads.client, adSlot: ads.slot, adFormat: "auto", fullWidthResponsive: "true" });
+  // Local copies get test ads, which earn nothing and don't count as invalid clicks.
+  if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) unit.dataset.adtest = "on";
+  adEl.append(unit);
+  const script = el("script", { async: true, crossOrigin: "anonymous", src: "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=" + encodeURIComponent(ads.client) });
+  script.onerror = () => adEl.remove(); // blocked, e.g. by an ad blocker
+  document.head.append(script);
+  (window.adsbygoogle = window.adsbygoogle || []).push({}); // runs once the script loads; the slot must be visible by then
 }
 
 // ---- History (paid plans) ----
@@ -380,6 +421,7 @@ function renderPlans() {
   for (const p of plans) {
     const current = currentUsage?.plan === p.id;
     const features = [`${p.monthly_translations} translations / month`, `Videos up to ${Math.round(p.max_video_sec / 60)} min`, p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
+    if (ads) features.push(p.show_ads ? "Shows ads" : "No ads");
     const card = el("section", { className: "card plan" + (current ? " current" : "") },
       el("h3", { textContent: p.name }),
       el("div", { className: "price", textContent: p.price ? fmtPrice(p.price) : p.paid ? "" : "Free" }),
@@ -415,7 +457,7 @@ async function signOut() {
 /** Clear everything that belongs to the previous account, then load the current one (if any). */
 function showAccount() {
   controller?.abort();
-  currentUsage = null; historyEnabled = null;
+  currentUsage = null; historyEnabled = null; showAd(false);
   accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; plansEl.hidden = true; historyEl.hidden = true;
   historyEl.replaceChildren(); out.replaceChildren(); setStatus("");
   refresh();
@@ -427,6 +469,7 @@ async function startSignIn() {
   const r = await fetch("/api/config");
   if (!r.ok) throw new Error("The server didn't send its sign-in settings");
   const config = await r.json();
+  ads = config.ads ?? null;
   sb = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { flowType: "pkce" } });
   let shown; // the account id on screen; undefined until the first event
   sb.auth.onAuthStateChange((_event, session) => {

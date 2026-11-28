@@ -5,14 +5,13 @@ import {
   buildNotesPrompt, buildUserPrompt, countTranslations, NOTES_PROMPT, NOTES_SCHEMA, OUTPUT_SCHEMA, parseNotes, parseTranslations, SYSTEM_PROMPT,
 } from "./shared.js";
 
-// Gemini is called through Google's OpenAI-compatible endpoint.
-const BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
-
 let client;
 function getClient() {
-  if (!config.translation.apiKey) throw new Error("Set GEMINI_API_KEY to translate with Gemini");
+  // Gemini is called through Google's OpenAI-compatible endpoint.
+  const { apiKey, baseURL } = config.providers.gemini;
+  if (!apiKey) throw new Error("Set GEMINI_API_KEY to translate with Gemini");
   // Retries are handled by callWithRetry so they can be reported.
-  client ??= new OpenAI({ apiKey: config.translation.apiKey, baseURL: BASE_URL, maxRetries: 0 });
+  client ??= new OpenAI({ apiKey, baseURL, maxRetries: 0 });
   return client;
 }
 
@@ -21,7 +20,7 @@ export const parallelRequests = 2;
 
 /** One streamed request whose reply follows `schema`. Returns the reply's text. */
 async function request({ system, user, name, schema }, opts) {
-  const { model, effort } = config.translation;
+  const { model, effort } = opts.translator;
   const { content, finish, refused } = await callWithRetry(
     async ({ signal, alive }) => {
       const stream = await getClient().chat.completions.create(

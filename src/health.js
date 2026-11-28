@@ -7,12 +7,14 @@ import OpenAI from "openai";
 import Stripe from "stripe";
 import { config } from "./config.js";
 import { run } from "./lib/exec.js";
+import { activeModels, KEY_SETTINGS, pickModels, SOURCES, TASKS } from "./models.js";
 import { transcribe } from "./services/transcribe.js";
 import * as claude from "./services/translators/claude.js";
 import * as gemini from "./services/translators/gemini.js";
 
 /*
- * Checks whether each service the app depends on actually works.
+ * Checks whether each service the app depends on actually works, with the
+ * models chosen in the admin dashboard.
  * By default every API check is a read-only request (no tokens or audio are
  * billed). `live` also sends one tiny translation and one second of audio, which
  * is the only way to catch an exhausted quota or a rejected request.
@@ -22,8 +24,7 @@ import * as gemini from "./services/translators/gemini.js";
 
 const TIMEOUT_MS = 15_000;
 const LIVE_TIMEOUT_MS = 60_000;
-const TABLES = ["plans", "users", "jobs", "job_results"];
-const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+const TABLES = ["plans", "users", "jobs", "job_results", "models"];
 
 const ok = (detail) => ({ status: "ok", detail });
 const warn = (detail) => ({ status: "warn", detail });
@@ -46,8 +47,8 @@ async function checkDatabase() {
   if (!db) return fail("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
   const problems = [];
   for (const table of TABLES) {
-    // Naming the column catches a database that is missing the Google sign-in migration.
-    const columns = table === "users" ? "auth_user_id" : "*";
+    // Naming a column catches a database that is missing a migration (Google sign-in, free-plan ads).
+    const columns = { users: "auth_user_id", plans: "show_ads" }[table] ?? "*";
     const { error } = await db.from(table).select(columns).limit(0).abortSignal(AbortSignal.timeout(TIMEOUT_MS));
     if (error) problems.push(`${table}: ${error.message}`);
   }
@@ -74,36 +75,30 @@ async function checkModelList({ apiKey, baseURL, model }) {
   return ids.includes(model) ? ok(`key accepted, ${model} available`) : warn(`key accepted, but ${model} is not in the model list`);
 }
 
-const missingTranscriptionKey = () =>
-  config.transcription.provider === "gemini" ? "Set GEMINI_API_KEY" : "Set GROQ_API_KEY (or TRANSCRIBE_API_KEY)";
-
-async function checkTranscription() {
-  const { apiKey, baseURL, model } = config.transcription;
-  if (!apiKey) return fail(missingTranscriptionKey());
+/** Does the provider accept the key and offer this model? Read-only: nothing is billed. */
+async function modelCheck({ provider, model }) {
+  const { apiKey, baseURL } = config.providers[provider];
+  if (!apiKey) return fail(`Set ${KEY_SETTINGS[provider]}`);
+  if (provider === "claude") {
+    await new Anthropic(clientOptions).models.retrieve(model);
+    return ok(`key accepted, ${model} available`);
+  }
   return checkModelList({ apiKey, baseURL, model });
 }
 
-async function checkClaude() {
-  const { provider, model } = config.translation;
-  const inUse = provider === "claude";
-  const hasKey = Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-  if (!hasKey) return inUse ? fail("Set ANTHROPIC_API_KEY") : off("no key set (not in use)");
-  const client = new Anthropic(clientOptions);
-  if (inUse) {
-    await client.models.retrieve(model);
-    return ok(`key accepted, ${model} available`);
-  }
-  await client.models.list({ limit: 1 });
-  return ok("key accepted (not in use)");
-}
+const failure = (err) => fail(String(err.message).replace(/\s+/g, " ").slice(0, 300));
 
-async function checkGemini() {
-  const inUse = config.translation.provider === "gemini";
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return inUse ? fail("Set GEMINI_API_KEY") : off("no key set (not in use)");
-  const model = inUse ? config.translation.model : process.env.GEMINI_MODEL || "gemini-3.8-flash";
-  const result = await checkModelList({ apiKey, baseURL: GEMINI_URL, model });
-  return inUse ? result : { ...result, detail: `${result.detail} (not in use)` };
+/** The same check for one model in the admin dashboard's list. Never throws. */
+export const checkModel = (model) => modelCheck(model).catch(failure);
+
+/** A translation provider: its model if it's the one translating, otherwise only whether its key works. */
+async function checkTranslator(provider, translator) {
+  if (translator.provider === provider) return modelCheck(translator);
+  const { apiKey, baseURL } = config.providers[provider];
+  if (!apiKey) return off("no key set (not used to translate)");
+  if (provider === "claude") await new Anthropic(clientOptions).models.list({ limit: 1 });
+  else await new OpenAI({ apiKey, baseURL, ...clientOptions }).models.list();
+  return ok("key accepted (not used to translate)");
 }
 
 async function checkStripe() {
@@ -133,11 +128,12 @@ async function checkStripe() {
   return problems.length ? warn(`key accepted (${mode}), but ${problems.join("; ")}`) : ok(`key and ${linked.length} plan price(s) accepted (${mode})`);
 }
 
-async function liveTranslation() {
-  const { provider, model } = config.translation;
+async function liveTranslation(translator) {
+  const { provider, model } = translator;
   const { translateChunk } = provider === "gemini" ? gemini : claude;
   const signal = AbortSignal.timeout(LIVE_TIMEOUT_MS);
   const out = await translateChunk([{ id: 0, text: "Hola a todos." }], [], {
+    translator,
     targetLanguage: "English",
     sourceLanguage: "es",
     signal,
@@ -167,14 +163,14 @@ function silentWav() {
   return wav;
 }
 
-async function liveTranscription() {
-  if (!config.transcription.apiKey) return fail(missingTranscriptionKey());
+async function liveTranscription(transcriber) {
+  if (!config.providers[transcriber.provider].apiKey) return fail(`Set ${KEY_SETTINGS[transcriber.provider]}`);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vid-translate-health-"));
   try {
     const file = path.join(dir, "silence.wav");
     await fs.writeFile(file, silentWav());
-    await transcribe([{ file, offsetSec: 0, durationSec: 1 }], { signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
-    return ok(`${config.transcription.model} accepted a test clip`);
+    await transcribe([{ file, offsetSec: 0, durationSec: 1 }], { transcriber, signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
+    return ok(`${transcriber.model} accepted a test clip`);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -182,20 +178,35 @@ async function liveTranscription() {
 
 /** @returns {Promise<{ok: boolean, checks: {name: string, status: string, detail: string, ms: number}[]}>} */
 export async function runHealthChecks({ live = false } = {}) {
+  // If the models table can't be read, the rest is checked with the server's defaults.
+  let models, modelsError;
+  try {
+    models = await activeModels();
+  } catch (err) {
+    models = pickModels([]);
+    modelsError = err;
+  }
+  const { translation: translator, transcription: transcriber } = models;
+  const checkModels = async () =>
+    modelsError
+      ? fail(`couldn't read the models table, so the checks below use the defaults: ${modelsError.message}`)
+      : ok(TASKS.map((task) => `${task}: ${models[task].model}, ${SOURCES[models[task].source]}`).join("; "));
+
   const list = [
     ["yt-dlp", () => checkCommand(config.ytDlpPath, "--version")],
     ["ffmpeg", () => checkCommand(config.ffmpegPath, "-version")],
     ["ffprobe", () => checkCommand(config.ffprobePath, "-version")],
     ["Database (Supabase)", checkDatabase],
     ["Google sign-in", checkGoogleSignIn],
-    [`Transcription (${new URL(config.transcription.baseURL).host})`, checkTranscription],
-    ["Claude", checkClaude],
-    ["Gemini", checkGemini],
+    ["Models", checkModels],
+    [`Transcription (${transcriber.model})`, () => modelCheck(transcriber)],
+    ["Claude", () => checkTranslator("claude", translator)],
+    ["Gemini", () => checkTranslator("gemini", translator)],
     ["Stripe", checkStripe],
     ...(live
       ? [
-          ["Live transcription", liveTranscription],
-          [`Live translation (${config.translation.provider})`, liveTranslation],
+          ["Live transcription", () => liveTranscription(transcriber)],
+          [`Live translation (${translator.model})`, () => liveTranslation(translator)],
         ]
       : []),
   ];
@@ -204,7 +215,7 @@ export async function runHealthChecks({ live = false } = {}) {
   const checks = await Promise.all(
     list.map(async ([name, check]) => {
       const started = Date.now();
-      const result = await check().catch((err) => fail(String(err.message).replace(/\s+/g, " ").slice(0, 300)));
+      const result = await check().catch(failure);
       return { name, ...result, ms: Date.now() - started };
     }),
   );

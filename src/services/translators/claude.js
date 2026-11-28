@@ -1,5 +1,4 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { config } from "../../config.js";
 import { callWithRetry } from "../../lib/apiRetry.js";
 import {
   buildNotesPrompt, buildUserPrompt, countTranslations, NOTES_PROMPT, NOTES_SCHEMA, OUTPUT_SCHEMA, parseNotes, parseTranslations, SYSTEM_PROMPT,
@@ -16,15 +15,16 @@ export const parallelRequests = 4;
 
 /** One streamed request whose reply follows `schema`. Returns the reply's text. */
 async function request({ system, user, schema }, opts) {
+  const { model, effort } = opts.translator;
   const message = await callWithRetry(
     ({ signal, alive }) => {
       const stream = getClient().beta.messages.stream(
         {
-          model: config.translation.model,
+          model,
           max_tokens: 32000,
           system,
           output_config: {
-            effort: config.translation.effort,
+            ...(effort ? { effort } : {}), // none: the model's default
             format: { type: "json_schema", schema },
           },
           // If a safety classifier declines, the API retries on a fallback model
@@ -39,7 +39,7 @@ async function request({ system, user, schema }, opts) {
       if (opts.onText) stream.on("text", (_delta, snapshot) => opts.onText(snapshot));
       return stream.finalMessage();
     },
-    { service: config.translation.model, signal: opts.signal, retries: 2, stallMs: 180_000, onRetry: opts.onRetry },
+    { service: model, signal: opts.signal, retries: 2, stallMs: 180_000, onRetry: opts.onRetry },
   );
   if (message.stop_reason === "refusal") throw new Error("Translation was declined by the model");
   if (message.stop_reason === "max_tokens") throw new Error("Translation output was cut off");

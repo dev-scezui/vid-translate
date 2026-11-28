@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { fromAdminPage, sessionFromRequest } from "./adminSession.js";
 import { signInUser, supabase } from "./store.js";
 
 function bearer(req) {
@@ -41,14 +42,28 @@ export async function requireUser(req, res, next) {
   next();
 }
 
-/** Require the ADMIN_TOKEN from the environment. */
+const READ_ONLY = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Require an admin: the ADMIN_TOKEN from the environment as a bearer token (for
+ * scripts), or a session from the admin dashboard's sign-in. A session only
+ * counts for a change (POST, PATCH, DELETE) that comes from the dashboard's own
+ * page; see fromAdminPage. Sets req.admin to the session, if there is one.
+ */
 export function requireAdmin(req, res, next) {
   const expected = process.env.ADMIN_TOKEN;
   const got = bearer(req);
-  const ok =
+  const tokenOk =
     expected &&
     got.length === expected.length &&
     crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected));
-  if (!ok) return res.status(401).json({ error: "Admin token required" });
+  if (tokenOk) return next();
+
+  const session = sessionFromRequest(req);
+  if (!session) return res.status(401).json({ error: "Admin sign-in or token required" });
+  if (!READ_ONLY.has(req.method) && !fromAdminPage(req)) {
+    return res.status(403).json({ error: "Admin changes must come from the dashboard (X-Admin-Request header)" });
+  }
+  req.admin = session;
   next();
 }

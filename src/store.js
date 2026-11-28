@@ -47,7 +47,7 @@ async function q(promise) {
 // ---- Plans -----------------------------------------------------------------
 
 export const listPlans = () =>
-  q(supabase.from("plans").select("id, name, max_video_sec, monthly_translations, history_days, stripe_price_id").order("sort"));
+  q(supabase.from("plans").select("id, name, max_video_sec, monthly_translations, history_days, show_ads, stripe_price_id").order("sort"));
 
 // ---- Users -----------------------------------------------------------------
 
@@ -185,3 +185,32 @@ export async function deleteHistory(userId, jobId) {
 }
 
 export const purgeExpiredHistory = () => q(supabase.rpc("purge_expired_history"));
+
+// ---- Models (admin dashboard) ------------------------------------------------
+
+const MODEL_COLUMNS = "id, task, provider, model, effort, active, created_at";
+
+/** Every model in the list, oldest first; or only the active ones. */
+export function listModels({ activeOnly = false } = {}) {
+  let query = supabase.from("models").select(MODEL_COLUMNS).order("id");
+  if (activeOnly) query = query.eq("active", true);
+  return q(query);
+}
+
+export const getModel = (id) => q(supabase.from("models").select(MODEL_COLUMNS).eq("id", id).maybeSingle());
+
+/** Throws with code 23505 if the list already has this model. */
+export const addModel = ({ task, provider, model, effort }) =>
+  q(supabase.from("models").insert({ task, provider, model, effort }).select(MODEL_COLUMNS).single());
+
+export const setModelEffort = (id, effort) =>
+  q(supabase.from("models").update({ effort }).eq("id", id).select(MODEL_COLUMNS).maybeSingle());
+
+/** Make this model the one its task uses (and no other). Throws 404 if there is no such model. */
+export const activateModel = (id) => q(supabase.rpc("activate_model", { p_id: id }));
+
+/** Delete a model unless it's the active one. Returns whether a row was deleted. */
+export async function deleteInactiveModel(id) {
+  const rows = await q(supabase.from("models").delete().eq("id", id).eq("active", false).select("id"));
+  return rows.length > 0;
+}

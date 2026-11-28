@@ -7,12 +7,23 @@ import * as gemini from "./transcribers/gemini.js";
 
 let client;
 function getClient() {
-  if (!config.transcription.apiKey) {
+  const { apiKey, baseURL } = config.providers.whisper;
+  if (!apiKey) {
     throw new Error("Set GROQ_API_KEY (or TRANSCRIBE_API_KEY for another provider) to enable transcription");
   }
   // Retries are handled by callWithRetry so they can be reported.
-  client ??= new OpenAI({ apiKey: config.transcription.apiKey, baseURL: config.transcription.baseURL, maxRetries: 0 });
+  client ??= new OpenAI({ apiKey, baseURL, maxRetries: 0 });
   return client;
+}
+
+/**
+ * How the audio must be cut for a provider: `maxBytes` per upload (most hosted
+ * Whisper endpoints cap uploads at 25 MB) and `maxSec` per request (or none).
+ */
+export function uploadLimits(provider) {
+  return provider === "gemini"
+    ? { maxBytes: Infinity, maxSec: gemini.MAX_CHUNK_SEC }
+    : { maxBytes: config.providers.whisper.maxUploadBytes, maxSec: undefined };
 }
 
 // A self-hosted Whisper on CPU can take minutes per chunk.
@@ -87,24 +98,26 @@ export function splitAtWords(segments, words) {
  * (Groq's whisper-large-v3*, OpenAI's whisper-1, faster-whisper servers). Models
  * without it (gpt-4o-*-transcribe) get one segment per audio chunk.
  * Segments are re-cut at word timestamps when the API returns them.
- * With TRANSCRIBE_PROVIDER=gemini, segments also carry a `speaker` label and may
+ * With the Gemini provider, segments also carry a `speaker` label and may
  * overlap in time; see ./transcribers/gemini.js.
  * @param {{file: string, offsetSec: number, durationSec: number}[]} chunks
- * @param {{language?: string, signal?: AbortSignal, onProgress?: (progress: object) => void}} opts
- *   language is an ISO-639-1 hint, e.g. "es" (not used by the Gemini provider).
+ * @param {{transcriber: {provider: "whisper"|"gemini", model: string}, language?: string,
+ *   signal?: AbortSignal, onProgress?: (progress: object) => void}} opts
+ *   transcriber is the model to use (see models.js). language is an ISO-639-1
+ *   hint, e.g. "es" (not used by the Gemini provider).
  * @returns {Promise<{text: string, language: string|null, segments: {start: number, end: number, text: string, speaker?: string}[]}>}
  */
-export async function transcribe(chunks, { language, signal, onProgress = () => {} } = {}) {
-  if (config.transcription.provider === "gemini") return gemini.transcribe(chunks, { signal, onProgress });
+export async function transcribe(chunks, { transcriber, language, signal, onProgress = () => {} }) {
+  const { provider, model } = transcriber;
+  if (provider === "gemini") return gemini.transcribe(chunks, { model, signal, onProgress });
   const openai = getClient();
-  const { model } = config.transcription;
   const verbose = !/gpt-4o.*transcribe/i.test(model);
 
   const texts = [];
   const segments = [];
   let detectedLanguage = language ?? null;
 
-  const service = `Transcription (${new URL(config.transcription.baseURL).host})`;
+  const service = `Transcription (${new URL(config.providers.whisper.baseURL).host})`;
   for (const [i, { file, offsetSec, durationSec }] of chunks.entries()) {
     // The API reports nothing while it works, so progress moves once per chunk.
     onProgress({
@@ -121,7 +134,7 @@ export async function transcribe(chunks, { language, signal, onProgress = () => 
             // Both are needed: segments carry the punctuated text, words the precise timing.
             ...(verbose ? { timestamp_granularities: ["word", "segment"] } : {}),
             ...(language ? { language } : {}),
-            ...config.transcription.extraFields,
+            ...config.providers.whisper.extraFields,
           },
           { signal: attempt.signal },
         ),

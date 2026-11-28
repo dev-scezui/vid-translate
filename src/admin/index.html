@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Admin · Video Translate</title>
+<!-- Served from ADMIN_PATH, outside public/. No third-party requests, so the path never leaves the site. -->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg:#f2f3f7; --surface:#fff; --sunken:#f6f7fa; --fg:#151821; --muted:#555c6e;
+    --line:#dcdfe8; --line-strong:#7b8294;
+    --primary:#171a24; --on-primary:#ffe169; --highlight:#fff3b8;
+    --focus:#2748d8; --error:#b3261e; --warn:#7d5100; --success:#1a6b3c;
+    --font:system-ui, "Segoe UI", Roboto, sans-serif;
+    --mono:ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    --radius:14px; --radius-sm:9px;
+    --shadow:0 1px 2px rgb(21 24 33 / .06), 0 8px 24px -12px rgb(21 24 33 / .16);
+    @media (prefers-color-scheme: dark) {
+      --bg:#0e1015; --surface:#171a21; --sunken:#1e222b; --fg:#eceef5; --muted:#a3aabc;
+      --line:#2a2f3b; --line-strong:#6d758a;
+      --primary:#ffe169; --on-primary:#171a24; --highlight:#3a3418;
+      --focus:#8fb0ff; --error:#ff9a90; --warn:#ffc966; --success:#73d79c;
+      --shadow:none;
+    }
+  }
+  *, *::before, *::after { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html { accent-color:var(--primary); -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  body { margin:0; font:1rem/1.5 var(--font); color:var(--fg); background:var(--bg); }
+  .page { max-width:64rem; margin-inline:auto; padding:1.25rem 1.25rem 4rem; }
+  h1, h2, h3 { line-height:1.2; text-wrap:balance; }
+  h1 { font-size:1.75rem; margin:0 0 .5rem; }
+  h2 { font-size:1.25rem; margin:0 0 .35rem; }
+  h3 { font-size:1rem; margin:0 0 .5rem; }
+  p { text-wrap:pretty; }
+  code { font:.9em var(--mono); overflow-wrap:anywhere; }
+  :focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
+  .muted { color:var(--muted); }
+  .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+  input, select, button { font:inherit; color:var(--fg); border-radius:var(--radius-sm); }
+  input:not([type="checkbox"]), select { width:100%; min-height:2.75rem; padding:.5rem .75rem; background:var(--surface); border:1px solid var(--line-strong); }
+  input:user-invalid { border-color:var(--error); box-shadow:0 0 0 1px var(--error); }
+  button { min-height:2.75rem; padding:.45rem 1rem; font-weight:600; background:var(--surface); border:1px solid var(--line-strong); cursor:pointer; }
+  button:hover:not(:disabled) { background:var(--sunken); }
+  button:disabled { opacity:.55; cursor:default; }
+  button.primary { background:var(--primary); color:var(--on-primary); border-color:var(--primary); }
+  button.primary:hover:not(:disabled) { background:var(--primary); filter:brightness(1.12); }
+  button.small { min-height:2.25rem; padding:.2rem .7rem; font-size:.875rem; }
+  button.danger { color:var(--error); }
+  .field { display:flex; flex-direction:column; gap:.3rem; min-width:0; }
+  .field label { font-size:.875rem; font-weight:600; }
+  .check { display:flex; align-items:center; gap:.45rem; font-size:.875rem; font-weight:400 !important; }
+
+  .top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:2rem; }
+  .brand { display:flex; align-items:center; gap:.6rem; margin:0; font-weight:800; }
+  .brand-mark { display:grid; align-content:end; justify-items:center; gap:3px; width:2rem; height:1.5rem; padding-bottom:4px; border-radius:6px; background:var(--primary); }
+  .brand-mark::before, .brand-mark::after { content:""; height:3px; border-radius:2px; background:var(--on-primary); }
+  .brand-mark::before { width:1.35rem; }
+  .brand-mark::after { width:.85rem; }
+  .tag { padding:.05rem .5rem; border:1px solid var(--line-strong); border-radius:99px; font-size:.75rem; font-weight:600; color:var(--muted); }
+  .who { display:flex; align-items:center; gap:.75rem; color:var(--muted); font-size:.9375rem; }
+
+  .card { padding:1.5rem; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
+  .login { display:grid; gap:1rem; max-width:24rem; margin:10vh auto 0; }
+  .login p { margin:0; }
+  .form-error { color:var(--error); font-size:.9375rem; }
+  .form-error:empty { display:none; }
+
+  .status { min-height:1.5rem; margin:0 0 1rem; font-weight:600; }
+  .status[data-kind="error"] { color:var(--error); }
+  .status[data-kind="ok"] { color:var(--success); }
+
+  .task { margin-top:1.5rem; }
+  .in-use { margin:0 0 1rem; padding:.7rem 1rem; border:1px solid var(--line); border-inline-start:4px solid var(--primary); border-radius:var(--radius-sm); background:var(--highlight); }
+  .in-use:focus-visible { outline-offset:3px; }
+
+  .table-wrap { overflow:auto; container-type:inline-size; border:1px solid var(--line); border-radius:var(--radius-sm); }
+  table { width:100%; border-collapse:separate; border-spacing:0; font-size:.9375rem; }
+  th, td { padding:.6rem .75rem; text-align:start; vertical-align:middle; border-bottom:1px solid var(--line); }
+  tbody tr:last-child > * { border-bottom:0; }
+  thead th { font-size:.8125rem; font-weight:600; color:var(--muted); background:var(--sunken); }
+  tbody th { font-weight:600; white-space:nowrap; }
+  td input { min-height:2.25rem !important; max-width:9rem; padding:.25rem .5rem !important; }
+  .actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+  .chip { display:inline-block; padding:.1rem .6rem; border-radius:99px; background:var(--primary); color:var(--on-primary); font-size:.8125rem; font-weight:700; white-space:nowrap; }
+  .no-key { display:block; color:var(--warn); font-size:.8125rem; }
+  .result { flex-basis:100%; font-size:.8125rem; color:var(--muted); }
+  .result[data-status="ok"] { color:var(--success); }
+  .result[data-status="warn"] { color:var(--warn); }
+  .result[data-status="fail"] { color:var(--error); }
+  .empty { color:var(--muted); }
+
+  /* Narrow: each model becomes a card, with labels in front of its values. */
+  @container (width < 36rem) {
+    table, thead, tbody, tr, th, td { display:block; }
+    thead { display:none; }
+    tr { padding:.5rem 0; border-bottom:1px solid var(--line); }
+    tbody tr:last-child { border-bottom:0; }
+    th, td { border:0; padding:.3rem .75rem; }
+    td[data-label]::before { content:attr(data-label) ": "; color:var(--muted); font-size:.8125rem; }
+  }
+
+  .add { display:grid; grid-template-columns:10rem minmax(0, 1fr) auto; align-items:end; gap:.75rem; margin-top:1rem; padding:1rem; border:1px dashed var(--line-strong); border-radius:var(--radius-sm); }
+  .add[data-task="translation"] { grid-template-columns:10rem minmax(0, 1fr) 9rem auto; }
+  .add h3, .add .hint { grid-column:1 / -1; margin:0; }
+  .add .hint { font-size:.875rem; }
+  @media (width < 40rem) { .add, .add[data-task="translation"] { grid-template-columns:1fr; } }
+</style>
+<script type="module" src="admin.js"></script>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Video Translate <span class="tag">Admin</span></p>
+    <div class="who" id="who" hidden>
+      <span>Signed in as <strong id="who-name"></strong></span>
+      <button type="button" class="small" id="sign-out">Sign out</button>
+    </div>
+  </header>
+
+  <main id="login-view" hidden>
+    <!-- method="post": if the script fails, the browser never puts the password in a URL (and the CSP blocks the submit). -->
+    <form id="login" class="card login" method="post">
+      <h1>Sign in</h1>
+      <p class="muted">Use ADMIN_USERNAME and ADMIN_PASSWORD from the server's environment.</p>
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="next" required>
+      </div>
+      <div class="field">
+        <label for="current-password">Password</label>
+        <input type="password" id="current-password" name="password" autocomplete="current-password" enterkeyhint="done" required>
+        <label class="check"><input type="checkbox" id="show-password"> Show password</label>
+      </div>
+      <p id="login-error" class="form-error" role="alert"></p>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+  </main>
+
+  <main id="dashboard" hidden>
+    <h1>Models</h1>
+    <p class="muted">New jobs use the model marked <strong>In use</strong>. A switch reaches every server within 30 seconds, and a job that is already running finishes with the model it started on. API keys stay in the server's environment.</p>
+    <p id="status" class="status" role="status"></p>
+
+    <section class="task" data-task="translation" aria-labelledby="translation-title">
+      <h2 id="translation-title">Translation</h2>
+      <p class="in-use" data-in-use tabindex="-1"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="translation-title">
+        <table>
+          <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Effort</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <form class="add" data-task="translation">
+        <h3>Add a translation model</h3>
+        <div class="field">
+          <label for="translation-provider">Provider</label>
+          <select id="translation-provider" name="provider" autocomplete="off"><option value="claude">Claude</option><option value="gemini">Gemini</option></select>
+        </div>
+        <div class="field">
+          <label for="translation-model">Model id</label>
+          <input id="translation-model" name="model" placeholder="gemini-3.6-flash" pattern="[A-Za-z0-9._:\/@\-]{1,120}" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" required>
+        </div>
+        <div class="field">
+          <label for="translation-effort">Effort <span class="muted">(optional)</span></label>
+          <input id="translation-effort" name="effort" list="efforts" placeholder="default" pattern="[a-zA-Z]{1,16}" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
+        </div>
+        <button type="submit">Add</button>
+      </form>
+    </section>
+
+    <section class="task" data-task="transcription" aria-labelledby="transcription-title">
+      <h2 id="transcription-title">Transcription</h2>
+      <p class="in-use" data-in-use tabindex="-1"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="transcription-title">
+        <table>
+          <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <form class="add" data-task="transcription">
+        <h3>Add a transcription model</h3>
+        <p class="muted hint">Whisper models run on Groq, or on TRANSCRIBE_BASE_URL if it's set. Gemini also labels who is speaking.</p>
+        <div class="field">
+          <label for="transcription-provider">Provider</label>
+          <select id="transcription-provider" name="provider" autocomplete="off"><option value="whisper">Whisper</option><option value="gemini">Gemini</option></select>
+        </div>
+        <div class="field">
+          <label for="transcription-model">Model id</label>
+          <input id="transcription-model" name="model" placeholder="whisper-large-v3-turbo" pattern="[A-Za-z0-9._:\/@\-]{1,120}" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" required>
+        </div>
+        <button type="submit">Add</button>
+      </form>
+    </section>
+
+    <datalist id="efforts"><option value="low"></option><option value="medium"></option><option value="high"></option></datalist>
+  </main>
+</div>
+</body>
+</html>

@@ -13,8 +13,10 @@ import {
   deleteHistory, getHistoryItem, listHistory,
 } from "./store.js";
 import { requireAdmin, requireUser } from "./auth.js";
+import { adminRouter } from "./admin.js";
 import { billingRouter } from "./billing.js";
 import { runHealthChecks } from "./health.js";
+import { activeModels, hasKey, SOURCES, TASKS } from "./models.js";
 
 // Express 5 forwards errors from async handlers to the error middleware.
 const app = express();
@@ -25,8 +27,12 @@ app.use(billingRouter);
 const RETRANSLATE_PATH = /^\/api\/jobs\/[^/]+\/retranslate$/;
 const json = express.json({ limit: "16kb" });
 app.use((req, res, next) => (RETRANSLATE_PATH.test(req.path) ? next() : json(req, res, next)));
+// The admin dashboard at ADMIN_PATH, and /api/admin/models. Before the static
+// files, so a file in public/ can't take the dashboard's place.
+app.use(adminRouter);
 const here = path.dirname(fileURLToPath(import.meta.url));
-app.use(express.static(path.join(here, "..", "public")));
+// `extensions` serves public/privacy.html at /privacy, and so on.
+app.use(express.static(path.join(here, "..", "public"), { extensions: ["html"] }));
 // The browser builds subtitle files with the same code the server uses.
 app.get("/lib/subtitles.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "subtitles.js")));
 // Sign-in library for the page, served from the installed package rather than a CDN.
@@ -35,8 +41,14 @@ app.get("/lib/supabase.js", (_req, res) => res.sendFile(supabaseJs));
 
 // ---- Public -----------------------------------------------------------------
 
-/** GET /api/config -> what a client needs to sign in with Google. */
-app.get("/api/config", (_req, res) => res.json(publicConfig));
+/** GET /api/config -> what a client needs to sign in with Google, and the ad unit (or null). */
+app.get("/api/config", (_req, res) => res.json({ ...publicConfig, ads: config.ads }));
+
+/** GET /ads.txt -> declares the AdSense account allowed to sell ads on this site. */
+app.get("/ads.txt", (_req, res) => {
+  if (!config.ads?.client) return res.status(404).type("text/plain").send("");
+  res.type("text/plain").send(`google.com, ${config.ads.client.replace(/^ca-/, "")}, DIRECT, f08c47fec0942fa0\n`);
+});
 
 // ---- Signed in (Authorization: Bearer <Supabase access token>) --------------
 
@@ -235,8 +247,9 @@ app.delete("/api/history", requireUser, async (req, res) => {
   res.json({ deleted: await deleteHistory(req.user.id) });
 });
 
-// ---- Admin (Authorization: Bearer $ADMIN_TOKEN) -----------------------------
+// ---- Admin (Authorization: Bearer $ADMIN_TOKEN, or a dashboard session) -----
 // Manual overrides (e.g. comp accounts). Paying users' plans are set by the Stripe webhook.
+// The dashboard's own routes (models) are in admin.js.
 
 app.get("/api/admin/users", requireAdmin, async (req, res) => {
   const user = req.query.email ? await getUserByEmail(String(req.query.email)) : await getUserById(String(req.query.id ?? ""));
@@ -260,15 +273,19 @@ app.get("/api/admin/health", requireAdmin, async (req, res) => {
 
 app.get("/health", async (_req, res) => {
   const check = (cmd, args) => run(cmd, args, { timeoutMs: 10_000 }).then(() => true, () => false);
+  const models = await activeModels().catch(() => null);
+  const { translation: translator, transcription: transcriber } = models ?? {};
   const deps = {
     ytDlp: await check(config.ytDlpPath, ["--version"]),
     ffmpeg: await check(config.ffmpegPath, ["-version"]),
     database: !(await supabase.from("plans").select("id").limit(1)).error,
-    transcriptionKey: Boolean(config.transcription.apiKey),
-    transcriptionEndpoint: config.transcription.baseURL,
-    translationProvider: config.translation.provider,
-    translationModel: config.translation.model,
-    translationKey: Boolean(config.translation.apiKey),
+    transcriptionProvider: transcriber?.provider ?? null,
+    transcriptionModel: transcriber?.model ?? null,
+    transcriptionKey: transcriber ? hasKey(transcriber.provider) : null,
+    transcriptionEndpoint: transcriber?.provider === "whisper" ? config.providers.whisper.baseURL : null,
+    translationProvider: translator?.provider ?? null,
+    translationModel: translator?.model ?? null,
+    translationKey: translator ? hasKey(translator.provider) : null,
     stripe: Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET),
   };
   const ok = deps.ytDlp && deps.ffmpeg && deps.database;
@@ -281,8 +298,23 @@ app.use((err, _req, res, _next) => {
   res.status(status).json({ error: status >= 500 ? "Internal server error" : err.message });
 });
 
-app.listen(config.port, () => {
+app.listen(config.port, async () => {
   console.log(`vid-translate listening on http://localhost:${config.port}`);
-  console.log(`transcribe model: ${config.transcription.provider}:${config.transcription.model}`);
-  console.log(`translate model: ${config.translation.provider}:${config.translation.model}`);
+  console.log(`ads: ${!config.ads ? "off" : config.ads.preview ? "preview placeholder (ADS_PREVIEW), not real ads" : config.ads.client}`);
+  console.log(
+    config.admin
+      ? `admin dashboard: http://localhost:${config.port}${config.admin.path}/`
+      : "admin dashboard: off (set ADMIN_USERNAME and ADMIN_PASSWORD)",
+  );
+  try {
+    const models = await activeModels();
+    for (const task of TASKS) {
+      const { provider, model, effort, source } = models[task];
+      console.log(`${task} model: ${provider}:${model}${effort ? ` (effort ${effort})` : ""}, ${SOURCES[source]}`);
+      const unused = config.modelSettingsInEnv[task];
+      if (source === "dashboard" && unused.length) console.log(`  ${unused.join(", ")} in .env no longer apply and can be removed`);
+    }
+  } catch (err) {
+    console.error(`could not read the models table (run the latest migration?): ${err.message}`);
+  }
 });

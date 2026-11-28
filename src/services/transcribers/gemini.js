@@ -11,11 +11,14 @@ import { toSegments } from "../../lib/segments.js";
 
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
+// With speaker labels on, the API takes at most 30 minutes of audio per request.
+export const MAX_CHUNK_SEC = 25 * 60;
+
 // Offsets look like "8.100s".
 const seconds = (offset) => Number.parseFloat(offset ?? "0") || 0;
 
 async function send(url, { headers, ...init }) {
-  const res = await fetch(url, { ...init, headers: { "x-goog-api-key": config.transcription.apiKey, ...headers } });
+  const res = await fetch(url, { ...init, headers: { "x-goog-api-key": config.providers.gemini.apiKey, ...headers } });
   if (!res.ok) {
     const body = await res.text();
     throw Object.assign(new Error(`${res.status} ${body}`), { status: res.status, headers: res.headers });
@@ -45,9 +48,9 @@ async function upload(audio, origin, signal) {
   return (await res.json()).file;
 }
 
-/** Same arguments and result as transcribe() in ../transcribe.js, plus `speaker` on each segment. */
-export async function transcribe(chunks, { signal, onProgress = () => {} } = {}) {
-  const { apiKey, baseURL, model } = config.transcription;
+/** Same arguments and result as transcribe() in ../transcribe.js (with `model` for the transcriber), plus `speaker` on each segment. */
+export async function transcribe(chunks, { model, signal, onProgress = () => {} }) {
+  const { apiKey, baseURL } = config.providers.gemini;
   if (!apiKey) throw new Error("Set GEMINI_API_KEY to transcribe with Gemini");
   const { origin } = new URL(baseURL);
   const retry = { service: `Transcription (${model})`, signal, stallMs: REQUEST_TIMEOUT_MS, onRetry: (warning) => onProgress({ warning }) };

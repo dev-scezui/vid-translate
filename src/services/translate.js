@@ -1,4 +1,3 @@
-import { config } from "../config.js";
 import * as claude from "./translators/claude.js";
 import * as gemini from "./translators/gemini.js";
 
@@ -9,15 +8,17 @@ const SEGMENTS_PER_REQUEST = 100;
 const CONTEXT_SEGMENTS = 5;
 
 /**
- * Translate timed segments with the configured provider, keeping one translation
- * per segment so subtitle timing is preserved.
+ * Translate timed segments, keeping one translation per segment so subtitle
+ * timing is preserved.
  * @param {{start: number, end: number, text: string}[]} segments
- * @param {{video?: {title?: string|null, uploader?: string|null, description?: string|null}}} opts
- *   `video` is background for the translator: names, terms and the topic.
+ * @param {{translator: {provider: "claude"|"gemini", model: string, effort: string|null},
+ *   video?: {title?: string|null, uploader?: string|null, description?: string|null}}} opts
+ *   `translator` is the model to use (see models.js). `video` is background for
+ *   the translator: names, terms and the topic.
  * @returns {Promise<{start: number, end: number, text: string, translation: string}[]>}
  */
-export async function translateSegments(segments, { targetLanguage, sourceLanguage, video, signal, onProgress = () => {} }) {
-  const { translateChunk, writeNotes, parallelRequests } = PROVIDERS[config.translation.provider];
+export async function translateSegments(segments, { translator, targetLanguage, sourceLanguage, video, signal, onProgress = () => {} }) {
+  const { translateChunk, writeNotes, parallelRequests } = PROVIDERS[translator.provider];
   const indexed = segments.map((s, id) => ({ ...s, id }));
   const chunks = [];
   for (let i = 0; i < indexed.length; i += SEGMENTS_PER_REQUEST) {
@@ -38,7 +39,7 @@ export async function translateSegments(segments, { targetLanguage, sourceLangua
     reported = lines;
     onProgress({
       fraction: total ? lines / total : null,
-      detail: `${lines} of ${total} lines` + (lines ? "" : ` · waiting for ${config.translation.model}`),
+      detail: `${lines} of ${total} lines` + (lines ? "" : ` · waiting for ${translator.model}`),
     });
   }
 
@@ -46,6 +47,7 @@ export async function translateSegments(segments, { targetLanguage, sourceLangua
   // If one request fails, stop the others instead of letting them run on.
   const failed = new AbortController();
   const opts = {
+    translator,
     targetLanguage,
     sourceLanguage,
     video,
@@ -56,7 +58,7 @@ export async function translateSegments(segments, { targetLanguage, sourceLangua
   // The parts of a long video are translated at the same time, each seeing only
   // its own lines. Notes from the whole transcript keep their choices the same.
   if (chunks.length > 1) {
-    onProgress({ fraction: null, detail: `Reading the whole transcript first · waiting for ${config.translation.model}` });
+    onProgress({ fraction: null, detail: `Reading the whole transcript first · waiting for ${translator.model}` });
     opts.notes = await writeNotes(indexed, opts).catch((err) => {
       if (opts.signal.aborted) throw err;
       onProgress({ warning: `Translating without notes on the whole video: ${err.message}` });

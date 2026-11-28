@@ -43,7 +43,6 @@ before(async () => {
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  process.env.TRANSLATE_PROVIDER = "claude";
   process.env.ANTHROPIC_API_KEY = "test";
   process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${server.address().port}`;
 });
@@ -57,7 +56,8 @@ const lines = (n) => Array.from({ length: n }, (_, i) => ({ start: i, end: i + 1
 const translate = async (segments, extra = {}) => {
   const { translateSegments } = await import("../src/services/translate.js");
   const progress = [];
-  const out = await translateSegments(segments, { targetLanguage: "English", onProgress: (p) => progress.push(p), ...extra });
+  const translator = { provider: "claude", model: "claude-opus-5-5", effort: "medium" };
+  const out = await translateSegments(segments, { translator, targetLanguage: "English", onProgress: (p) => progress.push(p), ...extra });
   return { out, progress };
 };
 

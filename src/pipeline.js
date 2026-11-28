@@ -2,9 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "./config.js";
+import { activeModels } from "./models.js";
 import { downloadMedia, getVideoInfo } from "./services/download.js";
 import { extractAudio, getDuration, splitForUpload } from "./services/audio.js";
-import { transcribe } from "./services/transcribe.js";
+import { transcribe, uploadLimits } from "./services/transcribe.js";
 import { translateSegments } from "./services/translate.js";
 import { failStaleJobs, purgeExpiredHistory, reserveJob, saveResult, updateJob } from "./store.js";
 
@@ -91,6 +92,8 @@ async function runJob(job) {
   };
 
   try {
+    // Looked up once, so the whole job uses the same models even if the admin switches mid-way.
+    const { translation: translator, transcription: transcriber } = await activeModels();
     let video, description, transcript;
     if (from) {
       // Another language for an earlier job's transcript: only the translation runs again.
@@ -117,14 +120,15 @@ async function runJob(job) {
       checkLength(job, video.durationSec);
 
       await step("transcribing", { video, duration_sec: video.durationSec });
-      const { maxUploadBytes, maxChunkSec } = config.transcription;
-      const chunks = await splitForUpload(audio, dir, maxUploadBytes, audioSec, signal, { maxSec: maxChunkSec });
-      transcript = await transcribe(chunks, { language: sourceLanguage ?? undefined, signal, onProgress });
+      const { maxBytes, maxSec } = uploadLimits(transcriber.provider);
+      const chunks = await splitForUpload(audio, dir, maxBytes, audioSec, signal, { maxSec });
+      transcript = await transcribe(chunks, { transcriber, language: sourceLanguage ?? undefined, signal, onProgress });
 
       await step("translating");
     }
 
     const segments = await translateSegments(transcript.segments, {
+      translator,
       targetLanguage,
       sourceLanguage: sourceLanguage ?? transcript.language ?? undefined,
       video: { title: video.title, uploader: video.uploader, description },

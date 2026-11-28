@@ -23,7 +23,11 @@ mock.module(src("services/download.js"), { namedExports: { getVideoInfo: mustNot
 mock.module(src("services/audio.js"), {
   namedExports: { extractAudio: mustNotRun("extractAudio"), getDuration: mustNotRun("getDuration"), splitForUpload: mustNotRun("splitForUpload") },
 });
-mock.module(src("services/transcribe.js"), { namedExports: { transcribe: mustNotRun("transcribe") } });
+mock.module(src("services/transcribe.js"), { namedExports: { transcribe: mustNotRun("transcribe"), uploadLimits: mustNotRun("uploadLimits") } });
+const translator = { id: 7, provider: "gemini", model: "gemini-3.6-flash", effort: "medium", source: "dashboard" };
+mock.module(src("models.js"), {
+  namedExports: { activeModels: async () => ({ translation: translator, transcription: { provider: "whisper", model: "w" } }) },
+});
 mock.module(src("services/translate.js"), {
   namedExports: {
     translateSegments: async (segments, opts) => {
@@ -60,6 +64,7 @@ test("a job from an earlier transcript only translates", async () => {
   assert.deepEqual(reserved, { url: "https://example.com/v", targetLanguage: "French", fromJob: "00000000-0000-0000-0000-000000000001" });
   assert.deepEqual(updates[0], { status: "translating", video: { title: "Ana cooks", uploader: "Ana", durationSec: 30 }, duration_sec: 30 });
   assert.equal(updates.at(-1).status, "done");
+  assert.equal(translateCalls[0].translator, translator); // the model active when the job started
   assert.equal(translateCalls[0].sourceLanguage, "english");
   assert.deepEqual(translateCalls[0].video, { title: "Ana cooks", uploader: "Ana", description: undefined });
   assert.equal(out.sourceLanguage, "english");

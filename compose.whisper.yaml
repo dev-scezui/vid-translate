@@ -35,10 +35,12 @@ services:
       whisper:
         condition: service_healthy
     environment:
-      TRANSCRIBE_PROVIDER: whisper     # overrides .env, so audio never leaves your servers
+      # These two override .env and fix transcription to this server's model, whatever
+      # the admin dashboard says, so audio never leaves your servers.
+      TRANSCRIBE_PROVIDER: whisper
+      TRANSCRIBE_MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
       TRANSCRIBE_BASE_URL: http://whisper:8000/v1
       TRANSCRIBE_API_KEY: not-needed   # speaches has no API key unless you set API_KEY on it
-      TRANSCRIBE_MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
       # speaches only returns segment timestamps when asked; Groq/OpenAI don't take this field.
       TRANSCRIBE_EXTRA_FIELDS: '{"without_timestamps":"false"}'
 

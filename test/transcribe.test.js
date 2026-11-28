@@ -19,10 +19,8 @@ before(async () => {
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  process.env.TRANSCRIBE_PROVIDER = "whisper";
   process.env.TRANSCRIBE_BASE_URL = `http://127.0.0.1:${server.address().port}/v1`;
   process.env.TRANSCRIBE_API_KEY = "test";
-  process.env.TRANSCRIBE_MODEL = "whisper-large-v3-turbo";
 });
 after(() => server.close());
 
@@ -87,7 +85,9 @@ test("transcribe asks for word timestamps, keeps every line it heard and re-base
   const file = path.join(dir, "chunk.mp3");
   await fs.writeFile(file, "fake audio");
   try {
-    const out = await transcribe([{ file, offsetSec: 600, durationSec: 30 }]);
+    const transcriber = { provider: "whisper", model: "whisper-large-v3-turbo" };
+    const out = await transcribe([{ file, offsetSec: 600, durationSec: 30 }], { transcriber });
+    assert.match(lastBody, /name="model"\r\n\r\nwhisper-large-v3-turbo\r\n/);
     assert.match(lastBody, /name="timestamp_granularities\[\]"\r\n\r\nword\r\n/);
     assert.match(lastBody, /name="timestamp_granularities\[\]"\r\n\r\nsegment\r\n/);
     assert.deepEqual(out, {
