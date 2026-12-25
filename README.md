@@ -265,7 +265,7 @@ Notes:
 - **YouTube's rules:** a page with a YouTube player may only carry ads if it has [enough of value besides the YouTube content](https://developers.google.com/youtube/terms/developer-policies). Shared pages rely on the transcript and translation for that. Keep the ad off the player and away from its buttons.
 - To show ads on another plan, or stop them on Free, change `show_ads` in the `plans` table.
 
-**Privacy Policy and Terms.** `public/privacy.html` and `public/terms.html` are served at `/privacy` and `/terms`, and linked from the footer and the sign-in card. Google's OAuth consent screen also asks for these links before you publish it. Fill in the highlighted placeholders (your name or business, contact email, governing law) before going live. The privacy page describes the current setup (Groq for transcription, Gemini on its free tier for translation, Supabase, AdSense), so update it if you change providers or move to a paid Gemini key. These pages are a starting point, not legal advice.
+**Privacy Policy and Terms.** `public/privacy.html` and `public/terms.html` are served at `/privacy` and `/terms`, and linked from the footer and the sign-in card. Google's OAuth consent screen also asks for these links before you publish it. They say an independent developer runs the site, and give a contact email. If you deploy your own copy, change that email. The privacy page describes the current setup (Groq for transcription, Gemini on its free tier for translation, Supabase, AdSense), so update it if you change providers or move to a paid Gemini key. These pages are a starting point, not legal advice.
 
 ## Scaling
 
@@ -408,7 +408,7 @@ Items expire after the plan's `history_days`, and every server deletes expired i
 - **What is stored:** the transcript and translation, for 90 days (`SHARE_DAYS` in `src/share.js`) or until the user stops sharing. In **History** on the home page, a shared translation has a **Copy link** button, and its ⋮ menu has **Stop sharing**. On plans without history, the list shows only the shared ones. Deleting a translation ends its link too.
 - **Ads:** links shared from the Free plan show one, once [ads are set up](#ads-free-plan).
 - **What the page shows:** never who shared it. Personal tracking parts of the video's link are removed. Search engines are asked not to index it.
-- **Takedowns:** `DELETE /api/admin/shares/:id` removes anyone's link; the id is the last part of its address. Shared pages link to the takedown section of the terms, so fill in the contact email there.
+- **Takedowns:** `DELETE /api/admin/shares/:id` removes anyone's link; the id is the last part of its address. Shared pages link to the takedown section of the terms, which gives the contact email.
 - **Analytics:** visits to shared pages are counted together as `/w`.
 
 The endpoints:
