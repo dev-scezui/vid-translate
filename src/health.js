@@ -24,7 +24,7 @@ import * as gemini from "./services/translators/gemini.js";
 
 const TIMEOUT_MS = 15_000;
 const LIVE_TIMEOUT_MS = 60_000;
-const TABLES = ["plans", "users", "jobs", "job_results", "models"];
+const TABLES = ["plans", "packs", "pack_purchases", "users", "jobs", "job_results", "models", "page_views"];
 
 const ok = (detail) => ({ status: "ok", detail });
 const warn = (detail) => ({ status: "warn", detail });
@@ -47,8 +47,8 @@ async function checkDatabase() {
   if (!db) return fail("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
   const problems = [];
   for (const table of TABLES) {
-    // Naming a column catches a database that is missing a migration (Google sign-in, free-plan ads).
-    const columns = { users: "auth_user_id", plans: "show_ads" }[table] ?? "*";
+    // Naming a column catches a database that is missing a migration (Google sign-in, monthly minutes).
+    const columns = { users: "auth_user_id", plans: "monthly_minutes" }[table] ?? "*";
     const { error } = await db.from(table).select(columns).limit(0).abortSignal(AbortSignal.timeout(TIMEOUT_MS));
     if (error) problems.push(`${table}: ${error.message}`);
   }
@@ -103,13 +103,13 @@ async function checkTranslator(provider, translator) {
 
 async function checkStripe() {
   const { STRIPE_SECRET_KEY: key, STRIPE_WEBHOOK_SECRET: webhookSecret } = process.env;
-  if (!key) return off("no key set; paid plans can't be bought");
+  if (!key) return off("no key set; paid plans and minute packs can't be bought");
   const stripe = new Stripe(key, { timeout: TIMEOUT_MS, maxNetworkRetries: 0 });
   const db = database();
-  const { data: plans, error } = db
-    ? await db.from("plans").select("id, stripe_price_id").abortSignal(AbortSignal.timeout(TIMEOUT_MS))
-    : { data: null, error: true };
-  const linked = (plans ?? []).filter((p) => p.stripe_price_id);
+  const priced = (table) => db?.from(table).select("id, stripe_price_id").abortSignal(AbortSignal.timeout(TIMEOUT_MS)) ?? { data: null, error: true };
+  const [plans, packs] = await Promise.all([priced("plans"), priced("packs")]);
+  const error = plans.error || packs.error;
+  const linked = [...(plans.data ?? []), ...(packs.data ?? [])].filter((p) => p.stripe_price_id);
 
   const problems = [];
   if (linked.length) {
@@ -121,11 +121,14 @@ async function checkStripe() {
   }
   if (problems.length) return fail(problems.join("; "));
 
-  if (error) problems.push("couldn't read plan prices from the database");
-  else if (!linked.length) problems.push("no plan has a stripe_price_id");
-  if (!webhookSecret) problems.push("STRIPE_WEBHOOK_SECRET is not set, so payments won't update plans");
+  if (error) problems.push("couldn't read plan and pack prices from the database");
+  else {
+    if (!plans.data.some((p) => p.stripe_price_id)) problems.push("no plan has a stripe_price_id");
+    if (!packs.data.some((p) => p.stripe_price_id)) problems.push("no minute pack has a stripe_price_id");
+  }
+  if (!webhookSecret) problems.push("STRIPE_WEBHOOK_SECRET is not set, so payments won't update plans or add minutes");
   const mode = /^(sk|rk)_test_/.test(key) ? "test mode" : "live mode";
-  return problems.length ? warn(`key accepted (${mode}), but ${problems.join("; ")}`) : ok(`key and ${linked.length} plan price(s) accepted (${mode})`);
+  return problems.length ? warn(`key accepted (${mode}), but ${problems.join("; ")}`) : ok(`key and ${linked.length} price(s) accepted (${mode})`);
 }
 
 async function liveTranslation(translator) {

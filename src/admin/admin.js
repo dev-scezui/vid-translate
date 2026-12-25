@@ -1,12 +1,13 @@
 // The admin dashboard. Served from ADMIN_PATH/, so "session", "login" and "logout"
 // resolve under that path. Every request carries X-Admin-Request, which the
 // server requires before a session cookie may change anything.
+import { renderAnalytics } from "./analytics.js";
+import { $, h } from "./dom.js";
 
 const TASKS = ["translation", "transcription"];
 const PROVIDER_NAMES = { claude: "Claude", gemini: "Gemini", whisper: "Whisper" };
 const HEADERS = { "X-Admin-Request": "1" };
 
-const $ = (selector, root = document) => root.querySelector(selector);
 const loginView = $("#login-view");
 const dashboard = $("#dashboard");
 const loginForm = $("#login");
@@ -31,22 +32,6 @@ async function api(url, { method = "GET", body } = {}) {
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error ?? `The server answered ${res.status}`);
   return data;
-}
-
-/**
- * Build an element: h("button", { class: "small", onclick }, "Use"). Props are
- * attributes (true = present; null or false = left out) or on* listeners.
- * Falsy children are skipped.
- */
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value == null || value === false) continue;
-    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
-    else el.setAttribute(key, value === true ? "" : String(value));
-  }
-  el.append(...children.filter((c) => c != null && c !== false));
-  return el;
 }
 
 function announce(message, kind = "ok") {
@@ -79,8 +64,7 @@ async function showDashboard(session) {
   $("#who-name").textContent = session.username;
   $("#who").hidden = false;
   dashboard.hidden = false;
-  announce("");
-  await attempt(load);
+  await showView();
 }
 
 $("#show-password").addEventListener("change", (event) => {
@@ -117,6 +101,52 @@ loginForm.addEventListener("submit", async (event) => {
 $("#sign-out").addEventListener("click", async () => {
   await fetch("logout", { method: "POST", headers: HEADERS }).catch(() => {});
   showLogin("You're signed out.");
+});
+
+// ---- Views ----------------------------------------------------------------------
+
+const VIEWS = { analytics: loadAnalytics, models: load };
+
+/** Show the view the address names (#models), or Analytics, and load it afresh. */
+async function showView() {
+  const name = Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : "analytics";
+  for (const view of Object.keys(VIEWS)) {
+    $(`#${view}-view`).hidden = view !== name;
+    const link = $(`.views a[href="#${view}"]`);
+    if (view === name) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  announce("");
+  await attempt(VIEWS[name]);
+}
+
+addEventListener("hashchange", () => {
+  if (!dashboard.hidden) showView();
+});
+
+// ---- Analytics ------------------------------------------------------------------
+
+const range = $("#range");
+const report = $("#report");
+let latestRequest = 0;
+
+async function loadAnalytics() {
+  const request = ++latestRequest;
+  // The previous numbers stay on screen, dimmed, until the new ones arrive.
+  report.ariaBusy = "true";
+  try {
+    const data = await api(`/api/admin/analytics?days=${range.value}`);
+    if (request !== latestRequest) return; // the range changed again meanwhile
+    report.hidden = false;
+    renderAnalytics(report, data);
+  } finally {
+    if (request === latestRequest) report.ariaBusy = "false";
+  }
+}
+
+range.addEventListener("change", () => {
+  announce("");
+  attempt(loadAnalytics);
 });
 
 // ---- Models -------------------------------------------------------------------

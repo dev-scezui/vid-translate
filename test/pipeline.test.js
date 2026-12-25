@@ -8,18 +8,22 @@ import { beforeEach, mock, test } from "node:test";
  */
 const src = (path) => new URL(`../src/${path}`, import.meta.url).href;
 const mustNotRun = (name) => async () => { throw new Error(`${name} should not run`); };
-let reserved, updates, translateCalls;
+let reserved, updates, translateCalls, charges, plan, minutesLeft, videoInfo;
 
 mock.module(src("store.js"), {
   namedExports: {
-    reserveJob: async (_userId, _jobId, input) => { reserved = input; return { planName: "Free", maxVideoSec: 180, historyDays: null }; },
+    reserveJob: async (_userId, _jobId, input) => { reserved = input; return plan; },
+    chargeMinutes: async (_id, seconds) => {
+      charges.push(seconds);
+      if (seconds > minutesLeft * 60) throw Object.assign(new Error("not enough minutes left"), { status: 402 });
+    },
     updateJob: async (_id, patch) => { updates.push(patch); },
     saveResult: mustNotRun("saveResult"),
     failStaleJobs: async () => {},
     purgeExpiredHistory: async () => {},
   },
 });
-mock.module(src("services/download.js"), { namedExports: { getVideoInfo: mustNotRun("getVideoInfo"), downloadMedia: mustNotRun("downloadMedia") } });
+mock.module(src("services/download.js"), { namedExports: { getVideoInfo: async () => videoInfo ?? mustNotRun("getVideoInfo")(), downloadMedia: mustNotRun("downloadMedia") } });
 mock.module(src("services/audio.js"), {
   namedExports: { extractAudio: mustNotRun("extractAudio"), getDuration: mustNotRun("getDuration"), splitForUpload: mustNotRun("splitForUpload") },
 });
@@ -42,6 +46,10 @@ beforeEach(() => {
   reserved = null;
   updates = [];
   translateCalls = [];
+  charges = [];
+  plan = { planName: "Free", maxVideoSec: 180, historyDays: null };
+  minutesLeft = 15;
+  videoInfo = null;
 });
 
 const from = (durationSec) => ({
@@ -62,7 +70,8 @@ test("a job from an earlier transcript only translates", async () => {
 
   assert.deepEqual(statuses, ["queued", "translating"]);
   assert.deepEqual(reserved, { url: "https://example.com/v", targetLanguage: "French", fromJob: "00000000-0000-0000-0000-000000000001" });
-  assert.deepEqual(updates[0], { status: "translating", video: { title: "Ana cooks", uploader: "Ana", durationSec: 30 }, duration_sec: 30 });
+  assert.deepEqual(updates[0], { status: "translating", video: { title: "Ana cooks", uploader: "Ana", durationSec: 30 } });
+  assert.deepEqual(charges, [30]); // another language uses the video's minutes again
   assert.equal(updates.at(-1).status, "done");
   assert.equal(translateCalls[0].translator, translator); // the model active when the job started
   assert.equal(translateCalls[0].sourceLanguage, "english");
@@ -76,4 +85,35 @@ test("the plan's length limit still applies", async () => {
   const { result } = await createJob({ id: "user" }, { url: null, targetLanguage: "French", sourceLanguage: null, from: from(300) });
   await assert.rejects(result, /Video is 5m00s long; the Free plan allows up to 3m00s/);
   assert.equal(updates.at(-1).status, "error");
+});
+
+test("a video over the length limit uses no minutes", async () => {
+  const { result } = await createJob({ id: "user" }, { url: null, targetLanguage: "French", sourceLanguage: null, from: from(300) });
+  await assert.rejects(result);
+  assert.deepEqual(charges, []);
+});
+
+test("a video that doesn't fit in the minutes left is refused before downloading", async () => {
+  minutesLeft = 1;
+  videoInfo = { title: "Long", uploader: "Ana", durationSec: 120, description: null };
+  // downloadMedia fails the job with another message if it is called.
+  const { result } = await createJob({ id: "user" }, { url: "https://example.com/v", targetLanguage: "French", sourceLanguage: null });
+  await assert.rejects(result, /not enough minutes left/);
+  assert.deepEqual(charges, [120]);
+  assert.equal(updates.at(-1).status, "error");
+});
+
+test("a video over the server's own limit isn't told to upgrade", async () => {
+  plan = { planName: "Business", maxVideoSec: 100 * 3600, historyDays: 365 };
+  const { result } = await createJob({ id: "user" }, { url: null, targetLanguage: "French", sourceLanguage: null, from: from(99 * 3600) });
+  await assert.rejects(result, (err) => /this server accepts videos up to/.test(err.message) && !/Upgrade/.test(err.message));
+});
+
+test("pack minutes allow videos over the plan's length limit, up to an hour", async () => {
+  plan = { ...plan, hasPack: true };
+  minutesLeft = 120;
+  const start = (sec) => createJob({ id: "user" }, { url: null, targetLanguage: "French", sourceLanguage: null, from: from(sec) });
+  await (await start(1200)).result;
+  assert.deepEqual(charges, [1200]);
+  await assert.rejects((await start(3700)).result, /you can translate videos up to 60m00s/);
 });

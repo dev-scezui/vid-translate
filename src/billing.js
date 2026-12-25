@@ -1,8 +1,9 @@
 import express from "express";
 import Stripe from "stripe";
 import { requireUser } from "./auth.js";
+import { capVideoSec, PACK_MAX_VIDEO_SEC } from "./config.js";
 import {
-  applySubscription, getBillingUser, getPlanById, listPlans, saveStripeCustomer,
+  applySubscription, getBillingUser, getPackById, getPlanById, listPacks, listPlans, savePackPurchase, saveStripeCustomer,
 } from "./store.js";
 
 /*
@@ -10,7 +11,9 @@ import {
  *  1. POST /api/billing/checkout { plan } -> Stripe Checkout URL (new subscribers)
  *  2. Stripe calls POST /api/stripe/webhook -> we fetch the subscription and set the user's plan
  *  3. POST /api/billing/portal -> Stripe Customer Portal URL (upgrade, downgrade, cancel, update card)
- * Prices and amounts live in Stripe; each paid row in `plans` points at a Stripe Price id.
+ * Minute packs are one-time payments through the same checkout ({ pack } instead of
+ * { plan }). The webhook records each paid session, and any refund of it.
+ * Prices and amounts live in Stripe; each paid row in `plans` and `packs` points at a Stripe Price id.
  */
 
 const secretKey = process.env.STRIPE_SECRET_KEY;
@@ -50,6 +53,22 @@ async function syncSubscription(subscriptionId, userId) {
   });
 }
 
+/**
+ * Record a minute pack from its Checkout session, as Stripe has it now: only once
+ * it's paid, and less what was refunded. Safe to repeat.
+ */
+async function syncPackPurchase(sessionId) {
+  const session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ["payment_intent.latest_charge"] });
+  // Written by our checkout below. The minutes are the ones on offer when the user paid.
+  const { user_id: userId, pack_id: packId, minutes } = session.metadata ?? {};
+  if (session.mode !== "payment" || !packId || session.payment_status === "unpaid") return;
+  const charge = session.payment_intent?.latest_charge; // none if a promotion code made it free
+  const refunded = charge?.amount ? charge.amount_refunded / charge.amount : 0;
+  await savePackPurchase({
+    userId, packId, minutes: Number(minutes), minutesRefunded: Number((minutes * refunded).toFixed(2)), sessionId: session.id,
+  });
+}
+
 async function getOrCreateCustomer(user) {
   if (user.stripe_customer_id) return user.stripe_customer_id;
   const customer = await stripe.customers.create(
@@ -60,26 +79,31 @@ async function getOrCreateCustomer(user) {
   return saveStripeCustomer(user.id, customer.id);
 }
 
-// Plan prices from Stripe, cached briefly for GET /api/plans.
-let priceCache = { at: 0, byId: new Map() };
-async function priceDetails(priceIds) {
-  if (!stripe) return new Map();
-  if (Date.now() - priceCache.at > 10 * 60 * 1000) {
-    const byId = new Map();
-    await Promise.all(
-      priceIds.map(async (id) => {
-        try {
-          const p = await stripe.prices.retrieve(id);
-          byId.set(id, { amount: p.unit_amount, currency: p.currency, interval: p.recurring?.interval ?? null });
-        } catch (err) {
-          console.error(`Could not load Stripe price ${id}:`, err.message);
-        }
-      }),
-    );
-    priceCache = { at: Date.now(), byId };
+// Prices from Stripe, each cached briefly. A price that couldn't be loaded is null.
+const PRICE_CACHE_MS = 10 * 60 * 1000;
+const priceCache = new Map();
+async function priceDetails(id) {
+  if (!stripe || !id) return null;
+  const cached = priceCache.get(id);
+  if (cached && Date.now() - cached.at < PRICE_CACHE_MS) return cached.price;
+  let price = null;
+  try {
+    const p = await stripe.prices.retrieve(id);
+    price = { amount: p.unit_amount, currency: p.currency, interval: p.recurring?.interval ?? null };
+  } catch (err) {
+    console.error(`Could not load Stripe price ${id}:`, err.message);
   }
-  return priceCache.byId;
+  priceCache.set(id, { at: Date.now(), price });
+  return price;
 }
+
+/** A plan or pack as the API shows it: its Stripe price instead of the price's id. */
+const withPrice = async ({ stripe_price_id, ...item }) => ({
+  ...item,
+  paid: Boolean(stripe_price_id),
+  purchasable: Boolean(stripe && stripe_price_id),
+  price: await priceDetails(stripe_price_id),
+});
 
 export const billingRouter = express.Router();
 
@@ -100,8 +124,20 @@ billingRouter.post("/api/stripe/webhook", express.raw({ type: "application/json"
       case "checkout.session.completed":
         if (obj.mode === "subscription" && obj.subscription) {
           await syncSubscription(obj.subscription, obj.client_reference_id);
+        } else if (obj.mode === "payment") {
+          await syncPackPurchase(obj.id);
         }
         break;
+      case "checkout.session.async_payment_succeeded": // slower payment methods, e.g. bank debits
+        if (obj.mode === "payment") await syncPackPurchase(obj.id);
+        break;
+      case "charge.refunded": {
+        // Also sent for subscription payments, whose refunds don't change the plan.
+        if (!obj.payment_intent) break;
+        const { data } = await stripe.checkout.sessions.list({ payment_intent: obj.payment_intent, limit: 1 });
+        if (data[0]?.mode === "payment") await syncPackPurchase(data[0].id);
+        break;
+      }
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted":
@@ -121,20 +157,17 @@ billingRouter.post("/api/stripe/webhook", express.raw({ type: "application/json"
 });
 
 billingRouter.get("/api/plans", async (_req, res) => {
-  const plans = await listPlans();
-  const prices = await priceDetails(plans.map((p) => p.stripe_price_id).filter(Boolean));
-  res.json(
-    plans.map(({ stripe_price_id, ...p }) => ({
-      ...p,
-      paid: Boolean(stripe_price_id),
-      purchasable: Boolean(stripe && stripe_price_id),
-      price: stripe_price_id ? prices.get(stripe_price_id) ?? null : null,
-    })),
-  );
+  res.json(await Promise.all((await listPlans()).map(withPrice)));
 });
 
-/** POST /api/billing/checkout { plan } -> { url } of a Stripe Checkout page. */
+billingRouter.get("/api/packs", async (_req, res) => {
+  const packs = await Promise.all((await listPacks()).map(withPrice));
+  res.json(packs.map((p) => ({ ...p, max_video_sec: capVideoSec(PACK_MAX_VIDEO_SEC) })));
+});
+
+/** POST /api/billing/checkout { plan } or { pack } -> { url } of a Stripe Checkout page. */
 billingRouter.post("/api/billing/checkout", express.json(), requireStripe, requireUser, async (req, res) => {
+  if (req.body?.pack) return checkoutPack(req, res);
   const plan = await getPlanById(String(req.body?.plan ?? ""));
   if (!plan?.stripe_price_id) return res.status(400).json({ error: "That plan can't be purchased" });
 
@@ -155,6 +188,25 @@ billingRouter.post("/api/billing/checkout", express.json(), requireStripe, requi
   });
   res.json({ url: session.url });
 });
+
+/** A minute pack is paid once, whatever plan the user is on. */
+async function checkoutPack(req, res) {
+  const pack = await getPackById(String(req.body.pack));
+  if (!pack?.stripe_price_id) return res.status(400).json({ error: "That minute pack can't be purchased" });
+
+  const user = await getBillingUser(req.user.id);
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    customer: await getOrCreateCustomer(user),
+    line_items: [{ price: pack.stripe_price_id, quantity: 1 }],
+    client_reference_id: user.id,
+    metadata: { user_id: user.id, pack_id: pack.id, minutes: String(pack.minutes) },
+    allow_promotion_codes: true,
+    success_url: `${appUrl}/?checkout=success&pack=1`,
+    cancel_url: `${appUrl}/?checkout=cancelled`,
+  });
+  res.json({ url: session.url });
+}
 
 /** POST /api/billing/portal -> { url } of the Stripe Customer Portal. */
 billingRouter.post("/api/billing/portal", requireStripe, requireUser, async (req, res) => {

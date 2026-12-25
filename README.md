@@ -85,11 +85,20 @@ Open http://localhost:3000 for a simple web UI, or call the API.
 
 ## Admin dashboard
 
-A page for choosing which models translate and transcribe. Nothing on the site links to it.
+A page that shows how the site is used and chooses which models translate and transcribe. Nothing on the site links to it.
 
 1. In `.env`, set `ADMIN_USERNAME` and `ADMIN_PASSWORD` (at least 12 characters). Pick your own `ADMIN_PATH` too: the default, `l0g1n--`, is public in this repository.
 2. Restart the server. It prints the dashboard's address, for example `http://localhost:3000/l0g1n--/`.
 3. Sign in. A session lasts 12 hours, and changing the password signs every session out.
+
+**Analytics.** Totals, daily charts and top lists for the last 7, 30 or 90 days (in UTC), compared with the period before:
+
+- **Visits:** visitors, page views, pages, devices, and the sites visitors come from. Add `?utm_source=newsletter` to a link you share to see it listed by that name.
+- **Use:** sign-ups, active users, finished translations and minutes of video, target languages, video sites, why translations failed, and accounts by plan.
+
+Visits are counted by `public/visit.js` and stored in the `page_views` table for 400 days, without cookies or another company's service. Visitors are told apart by a one-way code of their IP address and browser that changes every day, so someone who comes back on another day counts again. Two people with the same address and browser count as one. Bots aren't counted, nor is a browser that is signed in to the dashboard. The numbers start when the `analytics` migration and this version are both live; sign-ups and translations go back to the beginning.
+
+**Behind a reverse proxy, set `TRUST_PROXY`** to the number of proxies in front of the server (usually `1`). Otherwise every visitor seems to come from the proxy's address, and visitors with the same browser are counted as one. Leave it unset if the server is reached directly: anyone could then make up an address.
 
 **Models.** For each task (translation and transcription), the dashboard lists the models you can switch between. They're rows in the `models` table.
 
@@ -110,7 +119,7 @@ A page for choosing which models translate and transcribe. Nothing on the site l
 - a request header that the dashboard sends and other sites can't, so a signed-in browser can't be made to change anything from elsewhere
 - a page that loads nothing from other sites (so its address never leaks in a `Referer` header), can't be framed, and asks search engines not to index it
 
-Behind a reverse proxy, every request arrives from the proxy's address, so the sign-in limit counts everyone together: 5 attempts per 15 minutes in total.
+Behind a reverse proxy, set `TRUST_PROXY`. Without it every request seems to come from the proxy's address, so the sign-in limit counts everyone together: 5 attempts per 15 minutes in total.
 
 ## Subtitle timing
 
@@ -137,26 +146,49 @@ The app translates with Claude or Gemini. Each has its own request flow in `src/
 
 ## Plans and limits
 
-Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets two limits:
+Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets three limits:
 
-| Plan | Longest video | Translations per month | History | Ads |
-|---|---|---|---|---|
-| `free` (the default for new accounts) | 3 min | 5 | none (nothing stored) | yes, once [set up](#ads-free-plan) |
-| `pro` | 30 min | 200 | kept 90 days | no |
-| `business` | 2 h | 2,000 | kept 365 days | no |
+| Plan | Minutes of video per month | Translations per month | Longest video | History | Ads |
+|---|---|---|---|---|---|
+| `free` (the default for new accounts) | 15 | 5 | 3 min | none (nothing stored) | yes, once [set up](#ads-free-plan) |
+| `pro` | 300 | 200 | 30 min | kept 90 days | no |
+| `business` | 1,200 | 500 | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
 
 The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
 
 - **Monthly count:** a translation is reserved when the job starts. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the translation is refunded. Counts reset on the 1st of each month (UTC). Once a user runs out, `POST /api/jobs` returns `402` with their usage.
+- **Monthly minutes:** API costs grow with video length, so this is the limit that protects your costs. A job takes its video's full length, also when it only translates an earlier transcript into another language. The length is checked against the minutes left as soon as it's known, before downloading, and is refunded if the job fails.
 - **Video length:** checked from the site's metadata before downloading. If the site doesn't report a length, it's checked again on the extracted audio, before any paid transcription.
 - **Storage:** users, plans and jobs live in Supabase. The `jobs` table doubles as the usage ledger: every job that didn't end in `error` counts toward the monthly limit.
-- **Atomic checks:** account creation and the quota check run inside Postgres functions. They stay correct however many app servers you run. In a test, 20 simultaneous requests from a Free user produced exactly 5 jobs.
+- **Atomic checks:** account creation and the quota checks (`reserve_job` for translations, `charge_minutes` for minutes) run inside Postgres functions. They stay correct however many app servers you run. In a test, 20 simultaneous requests from a Free user produced exactly 5 jobs.
 - **Upgrades:** handled by Stripe subscriptions (see below). The admin endpoint can still change a plan by hand, for example to give someone free access.
 - **Free-plan abuse:** the free quota belongs to a Google account, so a made-up email no longer gets one. Someone with several Google accounts still gets a quota for each.
 
+### Minute packs
+
+People who don't want a subscription can buy minutes once: 100 or 300 (the `packs` table), on any plan.
+
+- **Order:** a job uses the plan's minutes first, then pack minutes for the rest. When the plan's translations or minutes have run out, a job uses pack minutes only and doesn't count as one of the month's translations.
+- **Length and ads:** while there are pack minutes left, videos can be up to 1 hour (`PACK_MAX_VIDEO_SEC` in `src/config.js`) and there are no ads. History still depends on the plan.
+- **Balance:** pack minutes don't expire. The balance isn't stored: it's worked out from `pack_purchases` and the jobs that used them, so a failed job gives its minutes back.
+- **Refunds:** refund the payment in Stripe and the same share of the pack's minutes is taken back. If they were already used, the balance goes below zero and the next pack makes up for it. A chargeback doesn't remove minutes by itself.
+
+### Long videos
+
+The server refuses videos over 1 hour (`MAX_DURATION_SEC`), whatever the plan. The plan cards show the lower of the two limits, so Business says 60 min until you raise it.
+
+What a 2-hour video needs, measured on synthetic audio on a desktop PC (one codec thread):
+
+- **CPU:** about 50 seconds of processor time to convert the audio. A server with a tenth of that speed would take about 8 minutes.
+- **Memory:** about 60 MB for `ffmpeg`, on top of Node and `yt-dlp`.
+- **Disk:** about 150 MB while the job runs. Sites with no audio-only stream send the whole video instead, which can be several GB.
+- **Time:** the download and the conversion are each stopped after 15 minutes. The browser also has to stay connected until the job ends, so the host mustn't cut long requests or go to sleep.
+
+To find out whether your host copes, set `MAX_DURATION_SEC=7200` there and translate one video of nearly 2 hours from an account on Business. This uses your real API quota. If it fails, remove the setting.
+
 ## Stripe billing
 
-Paid plans are monthly Stripe subscriptions:
+Paid plans are monthly Stripe subscriptions ([minute packs](#minute-packs) are one-time payments through the same checkout and webhook):
 
 1. A user clicks **Upgrade**. `POST /api/billing/checkout` sends them to a Stripe Checkout page.
 2. After they pay, Stripe calls `POST /api/stripe/webhook`. The app fetches the subscription from Stripe and sets the user's plan.
@@ -173,15 +205,18 @@ How each subscription state maps to a plan:
 
 ### Setup
 
-1. **Create the products.** In the Stripe dashboard (start in **test mode**), create a product for each paid plan with a recurring monthly price.
-2. **Link the prices.** Copy each price ID into the `plans` table:
+1. **Create the products.** In the Stripe dashboard (start in **test mode**), create a product for each paid plan with a recurring monthly price, and one for each minute pack with a **one-time** price.
+2. **Link the prices.** Copy each price ID into the `plans` and `packs` tables:
    ```sql
    update plans set stripe_price_id = 'price_...' where id = 'pro';
    update plans set stripe_price_id = 'price_...' where id = 'business';
+   update packs set stripe_price_id = 'price_...' where id = 'pack100';
+   update packs set stripe_price_id = 'price_...' where id = 'pack300';
    ```
    Amounts and currency come from Stripe, so you change prices there. A plan with no `stripe_price_id`, like `free`, can't be bought.
 3. **Add the webhook.** Under **Developers → Webhooks**, add an endpoint at `https://<your-app>/api/stripe/webhook` with these events:
-   - `checkout.session.completed`
+   - `checkout.session.completed`, `checkout.session.async_payment_succeeded`
+   - `charge.refunded`
    - `customer.subscription.created`, `.updated`, `.deleted`, `.paused`, `.resumed`
 
    Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
@@ -193,7 +228,7 @@ How each subscription state maps to a plan:
 Install the [Stripe CLI](https://docs.stripe.com/stripe-cli) and run:
 
 ```bash
-stripe listen --forward-to localhost:3000/api/stripe/webhook   # prints a whsec_... for STRIPE_WEBHOOK_SECRET
+npm run stripe   # forwards webhooks to localhost:3000, and prints a whsec_... for STRIPE_WEBHOOK_SECRET
 ```
 
 Then subscribe through the UI using the test card `4242 4242 4242 4242`, any future expiry date and any CVC.
@@ -206,7 +241,7 @@ Then subscribe through the UI using the test card `4242 4242 4242 4242`, any fut
 
 ## Ads (Free plan)
 
-Users on plans with `plans.show_ads` (only `free`, by default) see one Google AdSense unit, below the progress and result area. Paid plans and signed-out visitors see no ads, and their pages never load the AdSense script. Paid plan cards list "No ads" as a feature.
+Users on plans with `plans.show_ads` (only `free`, by default) see one Google AdSense unit, below the progress and result area. Paid plans and signed-out visitors see no ads. The AdSense script at the top of `public/index.html`, there for AdSense's site review, still loads for everyone who opens the home page, and the privacy policy says so. Once the site is approved you can remove it, because the page loads the script itself when it shows an ad; then update the privacy policy too. Paid plan cards list "No ads" as a feature.
 
 1. **Apply to AdSense** at [adsense.google.com](https://adsense.google.com) with your public domain. AdSense won't approve a site without a privacy policy and terms, so finish `public/privacy.html` and `public/terms.html` first (see below). Approval can take days to weeks.
 2. **Create an ad unit.** Under **Ads → By ad unit**, create a **Display ad** (responsive). From its code, copy `data-ad-client` into `ADSENSE_CLIENT` and `data-ad-slot` into `ADSENSE_SLOT`, then restart the server.
@@ -243,15 +278,19 @@ Public. Returns `{ supabaseUrl, supabaseAnonKey, ads }`. A client needs the firs
 
 ### `GET /api/me`
 
-Shows your plan and usage: `used`, `remaining`, `maxVideoSec`, `minutesProcessed`, `resetsAt`, and `showAds` (whether this plan shows ads).
+Shows your plan and usage: `used`, `remaining`, `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
 
 ### `GET /api/plans`
 
 Lists the plans with their limits and their Stripe price (`amount` in cents, `currency`, `interval`).
 
+### `GET /api/packs`
+
+Lists the minute packs with their minutes and Stripe price.
+
 ### `POST /api/billing/checkout`
 
-`{ "plan": "pro" }` returns `{ url }` for a Stripe Checkout page. Returns `409` if you're already subscribed; use the portal instead.
+`{ "plan": "pro" }` or `{ "pack": "pack100" }` returns `{ url }` for a Stripe Checkout page. For a plan, returns `409` if you're already subscribed; use the portal instead.
 
 ### `POST /api/billing/portal`
 
@@ -351,6 +390,7 @@ These need `Authorization: Bearer $ADMIN_TOKEN`, or a signed-in admin dashboard 
 - `GET /api/admin/users?email=...` looks up a user and their usage.
 - `POST /api/admin/users/:id/plan` with `{ "plan": "pro" }` changes a user's plan.
 - `GET /api/admin/health` reports whether each service works (see [Health check](#health-check)). Returns `503` if any check fails.
+- `GET /api/admin/analytics?days=30` returns what the dashboard's Analytics view shows, for up to 180 days.
 - `GET /api/admin/models` lists the models, which one each task uses now and where that choice comes from (`inUse.<task>.source`: `dashboard`, `default` or `locked`), and which providers have a key.
 - `POST /api/admin/models` with `{ "task": "translation", "provider": "gemini", "model": "gemini-3.6-flash", "effort": "medium" }` adds a model. `task` is `translation` (providers `claude`, `gemini`) or `transcription` (`whisper`, `gemini`); `effort` is optional and only for translation.
 - `POST /api/admin/models/:id/activate` makes new jobs use that model. `409` if its provider has no key, or for transcription while `TRANSCRIBE_MODEL` is set.
@@ -382,6 +422,7 @@ See `.env.example`. The main settings:
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | (none) | Sign-in for the [admin dashboard](#admin-dashboard), which chooses the models. Without them, the dashboard is off |
 | `ADMIN_PATH` | `l0g1n--` | Where the dashboard is served. Pick your own |
 | `ADMIN_TOKEN` | (none) | Bearer token for the admin endpoints, for scripts |
+| `TRUST_PROXY` | `0` | How many reverse proxies are in front of the server, so it sees visitors' own IP addresses. Used to count visitors and to limit dashboard sign-ins |
 | `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | (none) | Translation keys; at least one is required. Gemini's also enables speaker-labelled transcription |
 | `GROQ_API_KEY` | (none) | Key for Whisper transcription on Groq (the default) |
 | `TRANSCRIBE_BASE_URL` | `https://api.groq.com/openai/v1` | Where Whisper models run: any OpenAI-compatible speech-to-text API, for example `https://api.openai.com/v1`. A Whisper model must support `verbose_json` for line-level timestamps (Groq `whisper-large-v3*`, OpenAI `whisper-1`, faster-whisper models). OpenAI's `gpt-4o-*-transcribe` works, but gives one cue per 10-minute chunk |
@@ -395,7 +436,7 @@ See `.env.example`. The main settings:
 | `ADSENSE_CLIENT` / `ADSENSE_SLOT` | (none) | The AdSense ad unit shown on the Free plan (see [Ads](#ads-free-plan)). Without them, no ads are shown |
 | `ADS_PREVIEW` | (off) | `1` shows a placeholder where the ad goes, to check the layout locally |
 | `AUDIO_CLEANUP` | `light` | Audio processing before transcription. `light` cuts rumble below 80 Hz and boosts quiet speech. `denoise` also reduces steady noise such as hiss or fans; speech models often do worse on denoised audio, so compare on your own videos first. `off` skips both |
-| `MAX_DURATION_SEC` | `3600` | A global cap on video length, applied on top of each plan's limit |
+| `MAX_DURATION_SEC` | `3600` | A global cap on video length, applied on top of each plan's limit. The plan cards show the lower of the two. See [Long videos](#long-videos) before raising it |
 | `MAX_CONCURRENT_JOBS` | `2` | |
 | `YT_DLP_COOKIES` | (none) | A cookies.txt file, which helps with Instagram and Facebook |
 

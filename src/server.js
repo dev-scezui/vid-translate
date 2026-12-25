@@ -14,12 +14,14 @@ import {
 } from "./store.js";
 import { requireAdmin, requireUser } from "./auth.js";
 import { adminRouter } from "./admin.js";
+import { analyticsRouter } from "./analytics.js";
 import { billingRouter } from "./billing.js";
 import { runHealthChecks } from "./health.js";
 import { activeModels, hasKey, SOURCES, TASKS } from "./models.js";
 
 // Express 5 forwards errors from async handlers to the error middleware.
 const app = express();
+app.set("trust proxy", config.trustProxy);
 // Billing first: the Stripe webhook must see the raw, unparsed body.
 app.use(billingRouter);
 // A re-translation sends a whole transcript, so that route reads its own body,
@@ -30,6 +32,8 @@ app.use((req, res, next) => (RETRANSLATE_PATH.test(req.path) ? next() : json(req
 // The admin dashboard at ADMIN_PATH, and /api/admin/models. Before the static
 // files, so a file in public/ can't take the dashboard's place.
 app.use(adminRouter);
+// Counting page views (POST /api/visit), and /api/admin/analytics.
+app.use(analyticsRouter);
 const here = path.dirname(fileURLToPath(import.meta.url));
 // `extensions` serves public/privacy.html at /privacy, and so on.
 app.use(express.static(path.join(here, "..", "public"), { extensions: ["html"] }));
@@ -75,7 +79,8 @@ function fileName(result, ext, track) {
  *  - otherwise waits and returns JSON { id, video, sourceLanguage, targetLanguage, segments }
  *  - ?format=srt|vtt|txt -> waits and returns that subtitle file as a download
  *    (&track=translation|original|bilingual, default translation)
- * Uses one translation from the monthly quota; refunded if the job fails or the client disconnects.
+ * Uses one translation and the video's length in minutes from the monthly quota; both are refunded if the
+ * job fails or the client disconnects.
  */
 app.post("/api/jobs", requireUser, async (req, res) => {
   const { url, targetLanguage = "English", sourceLanguage } = req.body ?? {};
@@ -97,7 +102,8 @@ app.post("/api/jobs", requireUser, async (req, res) => {
  * downloading or transcribing the video again. Transcripts aren't stored on
  * every plan, so the client sends back the segments it got (`text` is the
  * original). They must fit the earlier job's video length. Answers like
- * POST /api/jobs and uses one translation from the monthly quota.
+ * POST /api/jobs and uses the monthly quota the same way (one translation, and
+ * the video's minutes).
  */
 app.post("/api/jobs/:id/retranslate", requireUser, express.json({ limit: "2mb" }), async (req, res) => {
   const { targetLanguage, sourceLanguage = null, segments } = req.body ?? {};
@@ -249,7 +255,7 @@ app.delete("/api/history", requireUser, async (req, res) => {
 
 // ---- Admin (Authorization: Bearer $ADMIN_TOKEN, or a dashboard session) -----
 // Manual overrides (e.g. comp accounts). Paying users' plans are set by the Stripe webhook.
-// The dashboard's own routes (models) are in admin.js.
+// The dashboard's own routes are in admin.js (models) and analytics.js.
 
 app.get("/api/admin/users", requireAdmin, async (req, res) => {
   const user = req.query.email ? await getUserByEmail(String(req.query.email)) : await getUserById(String(req.query.id ?? ""));

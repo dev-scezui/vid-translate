@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { config } from "./config.js";
+import { capVideoSec, config, PACK_MAX_VIDEO_SEC } from "./config.js";
 import { activeModels } from "./models.js";
 import { downloadMedia, getVideoInfo } from "./services/download.js";
 import { extractAudio, getDuration, splitForUpload } from "./services/audio.js";
 import { transcribe, uploadLimits } from "./services/transcribe.js";
 import { translateSegments } from "./services/translate.js";
-import { failStaleJobs, purgeExpiredHistory, reserveJob, saveResult, updateJob } from "./store.js";
+import { chargeMinutes, failStaleJobs, purgeExpiredHistory, reserveJob, saveResult, updateJob } from "./store.js";
 
 /*
  * A job's result is sent back on the request that started it. On the Free plan
@@ -17,7 +17,7 @@ import { failStaleJobs, purgeExpiredHistory, reserveJob, saveResult, updateJob }
  * duration) is always kept for quotas.
  *
  * If the client disconnects before the result is ready, the job is cancelled
- * and the translation is refunded (status 'error').
+ * and the translation and its minutes are refunded (status 'error').
  */
 const MAX_CONCURRENT = Number(process.env.MAX_CONCURRENT_JOBS ?? 2);
 const queue = [];
@@ -41,20 +41,19 @@ setInterval(() => {
  */
 export async function createJob(user, input, { onStatus = () => {}, onProgress = () => {}, signal } = {}) {
   const id = crypto.randomUUID();
-  const { planName, maxVideoSec, historyDays } = await reserveJob(user.id, id, {
+  const { planName, maxVideoSec, historyDays, hasPack } = await reserveJob(user.id, id, {
     url: input.url,
     targetLanguage: input.targetLanguage,
     ...(input.from && { fromJob: input.from.jobId }),
   });
-  const limits = [maxVideoSec, config.maxDurationSec].filter(Boolean);
 
   let resolve, reject;
   const result = new Promise((res, rej) => ((resolve = res), (reject = rej)));
   result.catch(() => {}); // callers await it; avoid unhandled-rejection noise if they don't
 
   queue.push({
-    id, userId: user.id, input, planName, historyDays, onStatus, onProgress, signal, resolve, reject,
-    maxVideoSec: limits.length ? Math.min(...limits) : null,
+    id, userId: user.id, input, planName, hasPack, historyDays, onStatus, onProgress, signal, resolve, reject,
+    maxVideoSec: hasPack ? Math.max(maxVideoSec, PACK_MAX_VIDEO_SEC) : maxVideoSec,
   });
   onStatus("queued");
   pump();
@@ -98,14 +97,14 @@ async function runJob(job) {
     if (from) {
       // Another language for an earlier job's transcript: only the translation runs again.
       video = { ...from.video };
-      checkLength(job, from.durationSec);
+      await claimLength(job, from.durationSec ?? 0);
       transcript = { language: sourceLanguage, segments: from.segments };
-      await step("translating", { video, duration_sec: from.durationSec });
+      await step("translating", { video });
     } else {
       await step("fetching_info");
       // The description only helps the translator; it isn't stored with the job.
       ({ description, ...video } = await getVideoInfo(url, signal));
-      checkLength(job, video.durationSec);
+      if (video.durationSec != null) await claimLength(job, video.durationSec);
 
       await step("downloading", { video });
       const media = await downloadMedia(url, dir, signal, onProgress);
@@ -116,10 +115,12 @@ async function runJob(job) {
       await fs.rm(media, { force: true });
       const audioSec = await getDuration(audio);
       // Some sites don't report a duration up front; use the audio's length instead.
-      video.durationSec ??= audioSec;
-      checkLength(job, video.durationSec);
+      if (video.durationSec == null) {
+        video.durationSec = audioSec;
+        await claimLength(job, audioSec);
+      }
 
-      await step("transcribing", { video, duration_sec: video.durationSec });
+      await step("transcribing", { video });
       const { maxBytes, maxSec } = uploadLimits(transcriber.provider);
       const chunks = await splitForUpload(audio, dir, maxBytes, audioSec, signal, { maxSec });
       transcript = await transcribe(chunks, { transcriber, language: sourceLanguage ?? undefined, signal, onProgress });
@@ -155,8 +156,9 @@ async function runJob(job) {
   } catch (err) {
     const cancelled = signal?.aborted;
     const message = cancelled ? "Cancelled: the client disconnected" : err.message;
-    if (!err.expected && !cancelled) console.error(`[job ${job.id}]`, err);
-    // Status 'error' refunds the translation (it no longer counts against the quota).
+    const expected = err.expected || err.status === 402; // 402: no minutes left
+    if (!expected && !cancelled) console.error(`[job ${job.id}]`, err);
+    // Status 'error' refunds the translation and its minutes (they no longer count against the quota).
     await updateJob(job.id, { status: "error", error: message, finished_at: new Date().toISOString() }).catch((e) =>
       console.error(`[job ${job.id}] could not record failure:`, e),
     );
@@ -166,12 +168,18 @@ async function runJob(job) {
   }
 }
 
-function checkLength(job, durationSec) {
-  if (job.maxVideoSec && durationSec > job.maxVideoSec) {
+/** Check a video's length against the per-video limit, then take it from the user's minutes. */
+async function claimLength(job, durationSec) {
+  const limit = capVideoSec(job.maxVideoSec);
+  if (durationSec > limit) {
     const fmt = (s) => `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s`;
-    throw Object.assign(
-      new Error(`Video is ${fmt(durationSec)} long; the ${job.planName} plan allows up to ${fmt(job.maxVideoSec)}. Upgrade to translate longer videos.`),
-      { expected: true },
-    );
+    // Upgrading only helps when it's the plan, not this server, that sets the limit.
+    const reason = limit < job.maxVideoSec
+      ? `this server accepts videos up to ${fmt(limit)}.`
+      : job.hasPack
+        ? `you can translate videos up to ${fmt(limit)}.`
+        : `the ${job.planName} plan allows up to ${fmt(limit)}. Upgrade or buy a minute pack to translate longer videos.`;
+    throw Object.assign(new Error(`Video is ${fmt(durationSec)} long; ${reason}`), { expected: true });
   }
+  await chargeMinutes(job.id, durationSec);
 }

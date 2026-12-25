@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Video Translate</title>
+<script defer src="/visit.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
@@ -174,6 +175,8 @@
   .plan ul { list-style:none; margin:0 0 .5rem; padding:0; color:var(--muted); font-size:.9375rem; }
   .plan li { padding:.3rem 0; border-top:1px solid var(--line); }
   .plan button { margin-top:auto; }
+  .packs { margin-top:2rem; }
+  .packs > p { margin:0 0 .875rem; color:var(--muted); }
 
   /* ---- Ad (plans with ads) and footer ---------------------------------- */
   .ad { padding-top:.75rem; border-top:1px solid var(--line); }
@@ -276,6 +279,11 @@
     <div class="plans-area block">
       <h2>Plans</h2>
       <div class="plans" id="plans" hidden></div>
+      <section id="packs" class="packs" hidden>
+        <h2>Minute packs</h2>
+        <p>Pay once, no subscription. Used after your plan's minutes run out, and they don't expire.</p>
+        <div class="plans"></div>
+      </section>
     </div>
   </main>
   <footer class="foot">
@@ -296,7 +304,7 @@ async function api(path, options = {}) {
   const token = data.session?.access_token;
   return fetch(path, { ...options, headers: { ...options.headers, ...(token && { Authorization: "Bearer " + token }) } });
 }
-const plansEl = document.getElementById("plans"), noticeEl = document.getElementById("notice");
+const plansEl = document.getElementById("plans"), packsEl = document.getElementById("packs"), noticeEl = document.getElementById("notice");
 let currentUsage = null;
 function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 function button(label, onclick, className = "") { return el("button", { type: "button", textContent: label, className, onclick }); }
@@ -329,7 +337,7 @@ async function goTo(endpoint, body) {
 function showUsage(u) {
   currentUsage = u;
   const sub = u.subscription;
-  let line = `${u.remaining}/${u.monthlyTranslations} translations left this month · videos up to ${Math.round(u.maxVideoSec / 60)} min`;
+  let line = `${u.remaining}/${u.monthlyTranslations} translations and ${Math.floor(u.minutesRemaining)}/${u.monthlyMinutes} minutes left this month${u.packMinutes > 0 ? ` + ${Math.floor(u.packMinutes)} pack minutes` : ""} · videos up to ${Math.round(u.maxVideoSec / 60)} min`;
   if (sub?.cancelAtPeriodEnd && sub.currentPeriodEnd) line += ` · ends ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`;
   if (sub?.status === "past_due") line += " · payment failed, please update your card";
   const actions = el("span", { className: "actions" });
@@ -345,7 +353,7 @@ function showUsage(u) {
 const adEl = document.getElementById("ad");
 let ads = null; // { client, slot } from /api/config, or null when ads are off
 let adLoaded = false;
-/** Show or hide the ad. AdSense is loaded on first show only, so other plans never load it. */
+/** Show or hide the ad. Loads AdSense on first show (the script in <head>, there for the site review, loads for everyone). */
 function showAd(show) {
   adEl.hidden = !(show && ads);
   if (adEl.hidden || adLoaded) return;
@@ -413,7 +421,7 @@ async function openHistory(id) {
   out.replaceChildren(renderResult(j));
   statusEl.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
-let plans = [];
+let plans = [], packs = [];
 function fmtPrice(p) {
   if (!p) return "Free";
   return new Intl.NumberFormat(undefined, { style: "currency", currency: p.currency }).format(p.amount / 100) + (p.interval ? " / " + p.interval : "");
@@ -423,7 +431,7 @@ function renderPlans() {
   const subscribed = ["active", "trialing", "past_due"].includes(currentUsage?.subscription?.status);
   for (const p of plans) {
     const current = currentUsage?.plan === p.id;
-    const features = [`${p.monthly_translations} translations / month`, `Videos up to ${Math.round(p.max_video_sec / 60)} min`, p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
+    const features = [`${p.monthly_minutes.toLocaleString()} minutes of video / month`, `Up to ${p.monthly_translations} translations / month`, `Videos up to ${Math.round(p.max_video_sec / 60)} min`, p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
     if (ads) features.push(p.show_ads ? "Shows ads" : "No ads");
     const card = el("section", { className: "card plan" + (current ? " current" : "") },
       el("h3", { textContent: p.name }),
@@ -435,15 +443,27 @@ function renderPlans() {
     }
     plansEl.append(card);
   }
+  const onSale = packs.filter((p) => p.purchasable);
+  packsEl.hidden = !account || !onSale.length;
+  packsEl.querySelector(".plans").replaceChildren(...onSale.map((p) => {
+    const features = [`Videos up to ${Math.round(p.max_video_sec / 60)} min`, "Minutes don't expire"];
+    if (ads) features.push("No ads while you have pack minutes");
+    return el("section", { className: "card plan" },
+      el("h3", { textContent: p.name }),
+      el("div", { className: "price", textContent: p.price ? fmtPrice(p.price) : "" }),
+      el("ul", {}, ...features.map((textContent) => el("li", { textContent }))),
+      button("Buy minutes", () => goTo("/api/billing/checkout", { pack: p.id }), "primary"));
+  }));
 }
 const params = new URLSearchParams(location.search);
 if (params.get("checkout")) {
   noticeEl.hidden = false;
-  noticeEl.textContent = params.get("checkout") === "success" ? "Thanks! Your plan is being activated. It can take a few seconds to show up." : "Checkout cancelled. You haven't been charged.";
+  noticeEl.textContent = params.get("checkout") === "success" ? `Thanks! ${params.has("pack") ? "Your minutes are being added" : "Your plan is being activated"}. It can take a few seconds to show up.` : "Checkout cancelled. You haven't been charged.";
   history.replaceState(null, "", location.pathname);
   if (params.get("checkout") === "success") setTimeout(refresh, 4000);
 }
 fetch("/api/plans").then((r) => r.ok ? r.json() : []).then((p) => { plans = p; renderPlans(); if (historyEnabled === false) loadHistory(); }).catch(() => {});
+fetch("/api/packs").then((r) => r.ok ? r.json() : []).then((p) => { packs = p; renderPlans(); }).catch(() => {});
 async function refresh() {
   if (!account) return;
   const r = await api("/api/me");
@@ -461,7 +481,7 @@ async function signOut() {
 function showAccount() {
   controller?.abort();
   currentUsage = null; historyEnabled = null; showAd(false);
-  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; plansEl.hidden = true; historyEl.hidden = true;
+  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; plansEl.hidden = true; packsEl.hidden = true; historyEl.hidden = true;
   historyEl.replaceChildren(); out.replaceChildren(); setStatus("");
   refresh();
 }

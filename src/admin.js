@@ -47,7 +47,9 @@ if (config.admin) {
     if (!req.originalUrl.split("?")[0].endsWith("/")) return res.redirect(302, `${base}/`);
     res.sendFile(path.join(pageDir, "index.html"));
   });
-  page.get("/admin.js", (_req, res) => res.sendFile(path.join(pageDir, "admin.js")));
+  for (const script of ["admin.js", "analytics.js", "dom.js"]) {
+    page.get(`/${script}`, (_req, res) => res.sendFile(path.join(pageDir, script)));
+  }
 
   /** GET {ADMIN_PATH}/session -> { username, expiresAt }, or 401 when not signed in. */
   page.get("/session", (req, res) => {

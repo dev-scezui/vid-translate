@@ -130,8 +130,21 @@ function adsSettings(env) {
   return { client, slot };
 }
 
+/** How many reverse proxies sit in front of the server, so req.ip is the visitor's address and not the proxy's. */
+function trustProxySetting(env) {
+  const hops = env.TRUST_PROXY?.trim() || "0";
+  if (!/^\d$/.test(hops)) throw new Error(`TRUST_PROXY must be the number of proxies in front of the server, e.g. 1, not "${hops}"`);
+  return Number(hops);
+}
+
 const providers = providerSettings(process.env);
 const defaults = defaultModels(process.env, providers);
+
+/** The longest video accepted: a plan's limit, or MAX_DURATION_SEC when that is lower. */
+export const capVideoSec = (planSec) => (config.maxDurationSec ? Math.min(planSec, config.maxDurationSec) : planSec);
+
+/** While someone has pack minutes, their videos can be this long, even on a plan with a lower limit. */
+export const PACK_MAX_VIDEO_SEC = 60 * 60;
 
 export const config = {
   port: Number(process.env.PORT ?? 3000),
@@ -161,6 +174,12 @@ export const config = {
 
   // Ads on the free plan: { client, slot } or null
   ads: adsSettings(process.env),
+
+  // Proxies in front of the server (Express's "trust proxy")
+  trustProxy: trustProxySetting(process.env),
+
+  // Makes the daily visitor codes in analytics.js. From the service-role key, so every server makes the same ones.
+  visitorKey: crypto.createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY || crypto.randomBytes(32)).update("visitors").digest(),
 
   // The admin dashboard: { path, username, ... } or null when it's off
   admin: adminSettings(process.env),

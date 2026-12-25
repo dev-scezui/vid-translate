@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { capVideoSec, PACK_MAX_VIDEO_SEC } from "./config.js";
 
 /**
  * Data access for users, plans and jobs, backed by Supabase (Postgres).
@@ -46,8 +47,16 @@ async function q(promise) {
 
 // ---- Plans -----------------------------------------------------------------
 
-export const listPlans = () =>
-  q(supabase.from("plans").select("id, name, max_video_sec, monthly_translations, history_days, show_ads, stripe_price_id").order("sort"));
+/** Every plan. max_video_sec is what this server accepts, so the plan cards never promise more. */
+export async function listPlans() {
+  const plans = await q(
+    supabase.from("plans").select("id, name, max_video_sec, monthly_translations, monthly_minutes, history_days, show_ads, stripe_price_id").order("sort"),
+  );
+  return plans.map((p) => ({ ...p, max_video_sec: capVideoSec(p.max_video_sec) }));
+}
+
+/** The minute packs on sale. */
+export const listPacks = () => q(supabase.from("packs").select("id, name, minutes, stripe_price_id").order("sort"));
 
 // ---- Users -----------------------------------------------------------------
 
@@ -66,17 +75,30 @@ export const getUserByEmail = (email) =>
 export const setPlan = (userId, plan) =>
   q(supabase.from("users").update({ plan }).eq("id", userId).select(USER_COLUMNS).maybeSingle());
 
-export const getUsage = (userId) => q(supabase.rpc("get_usage", { p_user_id: userId }));
+export async function getUsage(userId) {
+  const usage = await q(supabase.rpc("get_usage", { p_user_id: userId }));
+  if (!usage) return usage;
+  const allowed = usage.packMinutes > 0 ? Math.max(usage.maxVideoSec, PACK_MAX_VIDEO_SEC) : usage.maxVideoSec;
+  return { ...usage, maxVideoSec: capVideoSec(allowed) };
+}
 
 // ---- Jobs ------------------------------------------------------------------
 
 /**
  * Check the user's quota and insert a queued job in one transaction.
- * Throws status 402 when the monthly limit is used up.
- * @returns {Promise<{planName: string, maxVideoSec: number}>}
+ * Throws status 402 when the plan's translations or minutes are used up and no
+ * pack minutes are left.
+ * @returns {Promise<{planName: string, maxVideoSec: number, historyDays: number|null, hasPack: boolean}>}
  */
 export const reserveJob = (userId, jobId, input) =>
   q(supabase.rpc("reserve_job", { p_user_id: userId, p_job_id: jobId, p_input: input }));
+
+/**
+ * Take a job's video length from the user's monthly minutes, then from their packs,
+ * and record it on the job. Throws status 402 when it doesn't fit in what's left.
+ */
+export const chargeMinutes = (jobId, seconds) =>
+  q(supabase.rpc("charge_minutes", { p_job_id: jobId, p_seconds: seconds }));
 
 export const updateJob = (id, patch) =>
   q(supabase.from("jobs").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id));
@@ -99,6 +121,18 @@ export const getBillingUser = (id) =>
 
 export const getPlanById = (id) =>
   q(supabase.from("plans").select("id, name, stripe_price_id").eq("id", id).maybeSingle());
+
+export const getPackById = (id) =>
+  q(supabase.from("packs").select("id, name, minutes, stripe_price_id").eq("id", id).maybeSingle());
+
+/** Record a paid minute pack, or update how much of it was refunded. One row per Stripe Checkout session, so repeats are safe. */
+export const savePackPurchase = ({ userId, packId, minutes, minutesRefunded, sessionId }) =>
+  q(
+    supabase.from("pack_purchases").upsert(
+      { user_id: userId, pack_id: packId, minutes, minutes_refunded: minutesRefunded, stripe_session_id: sessionId },
+      { onConflict: "stripe_session_id" },
+    ),
+  );
 
 /** Save the Stripe customer id unless one is already set; returns the stored id. */
 export async function saveStripeCustomer(userId, customerId) {
@@ -185,6 +219,15 @@ export async function deleteHistory(userId, jobId) {
 }
 
 export const purgeExpiredHistory = () => q(supabase.rpc("purge_expired_history"));
+
+// ---- Analytics (admin dashboard) ---------------------------------------------
+
+export const addPageView = (view) => q(supabase.from("page_views").insert(view));
+
+/** Visits, sign-ups and jobs over the last `days` days, summed up in Postgres. */
+export const getAnalytics = (days) => q(supabase.rpc("get_analytics", { p_days: days }));
+
+export const purgeOldPageViews = () => q(supabase.rpc("purge_old_page_views"));
 
 // ---- Models (admin dashboard) ------------------------------------------------
 
