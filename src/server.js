@@ -52,13 +52,13 @@ app.get("/lib/supabase.js", (_req, res) => res.sendFile(supabaseJs));
 
 // ---- Public -----------------------------------------------------------------
 
-/** GET /api/config -> what a client needs to sign in with Google, and the ad unit (or null). */
-app.get("/api/config", (_req, res) => res.json({ ...publicConfig, ads: config.ads }));
+/** GET /api/config -> what a client needs to sign in with Google, the ad unit (or null), and whether plans are for sale. */
+app.get("/api/config", (_req, res) => res.json({ ...publicConfig, ads: config.ads, payments: config.payments }));
 
 /** GET /ads.txt -> declares the AdSense account allowed to sell ads on this site. */
 app.get("/ads.txt", (_req, res) => {
-  if (!config.ads?.client) return res.status(404).type("text/plain").send("");
-  res.type("text/plain").send(`google.com, ${config.ads.client.replace(/^ca-/, "")}, DIRECT, f08c47fec0942fa0\n`);
+  if (!config.adsenseClient) return res.status(404).type("text/plain").send("");
+  res.type("text/plain").send(`google.com, ${config.adsenseClient.replace(/^ca-/, "")}, DIRECT, f08c47fec0942fa0\n`);
 });
 
 // ---- Signed in (Authorization: Bearer <Supabase access token>) --------------
@@ -81,7 +81,7 @@ function fileName(result, ext, track) {
  * POST /api/jobs
  * body: { url, targetLanguage = "English", sourceLanguage? }
  *
- * Results are not stored, so they come back on this request:
+ * The result comes back on this request:
  *  - Accept: text/event-stream -> Server-Sent Events: `job`, `status` and `progress`, then `result` or `error`
  *  - otherwise waits and returns JSON { id, video, sourceLanguage, targetLanguage, segments, shareToken }
  *  - ?format=srt|vtt|txt -> waits and returns that subtitle file as a download
@@ -203,7 +203,7 @@ app.get("/api/jobs", requireUser, async (req, res) => {
   res.json(await listJobsForUser(req.user.id, limit));
 });
 
-/** Job metadata only (status, video, timing). Transcripts and translations are never stored. */
+/** Job metadata only (status, video, timing). Saved results are under /api/history. */
 app.get("/api/jobs/:id", requireUser, async (req, res) => {
   const job = /^[0-9a-f-]{36}$/i.test(req.params.id) && (await getJobForUser(req.params.id, req.user.id));
   if (!job) return res.status(404).json({ error: "Job not found" });
@@ -217,8 +217,8 @@ async function requireHistory(req, res, next) {
   const usage = await getUsage(req.user.id);
   if (!usage.historyDays) {
     return res.status(402).json({
-      error: `Translation history isn't included in the ${usage.planName} plan. Upgrade to keep your translations.`,
-      upgrade: true,
+      error: `Translation history isn't included in the ${usage.planName} plan.${config.payments ? " Upgrade to keep your translations." : ""}`,
+      upgrade: config.payments,
     });
   }
   next();
@@ -312,6 +312,7 @@ app.use((err, _req, res, _next) => {
 
 app.listen(config.port, async () => {
   console.log(`vid-translate listening on http://localhost:${config.port}`);
+  console.log(`payments: ${config.payments ? "on" : "off (PAYMENTS_ENABLED)"}`);
   console.log(`ads: ${!config.ads ? "off" : config.ads.preview ? "preview placeholder (ADS_PREVIEW), not real ads" : config.ads.client}`);
   console.log(
     config.admin

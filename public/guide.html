@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Subtitle guide: SRT, VTT and TXT files · Video Translate</title>
+<meta name="description" content="What SRT, VTT and text subtitle files are, which one to pick, how to check a machine translation, and how to add subtitles in VLC, YouTube Studio or your own web page.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script defer src="/visit.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
+<link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+<div class="page">
+  <header><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Video Translate</a></header>
+  <main>
+    <h1>Subtitle guide</h1>
+    <p class="updated">Which file to download, how to check it, and where to use it</p>
+
+    <p>A subtitle file is plain text: a list of lines, each with the time it appears and disappears. It isn't part of the video, so you can correct it in any text editor and keep one file per language. <a href="/">Video Translate</a> gives you three kinds.</p>
+
+    <h2>Which file to pick</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">File</th><th scope="col">Pick it for</th><th scope="col">Good to know</th></tr></thead>
+        <tbody>
+          <tr><td>SRT</td><td>Video players, editing programs and most video sites</td><td>The most widely accepted. If you're not sure, start here</td></tr>
+          <tr><td>VTT</td><td>Videos on your own web page</td><td>The format browsers read</td></tr>
+          <tr><td>TXT</td><td>Reading, notes, quotes and search</td><td>For people, not players: they can't show it as subtitles</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>What's inside</h2>
+    <p>An SRT file numbers each subtitle, gives its start and end, and then the text. A blank line ends it:</p>
+    <pre tabindex="0" role="region" aria-label="Example of an SRT file"><code>1
+00:00:00,000 --&gt; 00:00:03,800
+Today we're going to make a very simple rice dish.
+
+2
+00:00:04,100 --&gt; 00:00:08,600
+First, we gently fry the onion over low heat.</code></pre>
+    <p>VTT looks almost the same. It starts with the word <code>WEBVTT</code> and uses a dot instead of a comma before the milliseconds. That small difference is why renaming a file from <code>.srt</code> to <code>.vtt</code> doesn't work.</p>
+
+    <h2>Check it before you publish</h2>
+    <p>Speech recognition and translation both make mistakes, and the second builds on the first. Going through the text in this order finds most of them quickly:</p>
+    <ol>
+      <li><strong>Names and numbers.</strong> People, places, brands, prices and dates are often misheard, and a wrong one matters most.</li>
+      <li><strong>The original before the translation.</strong> If a translated line makes no sense, look at the original line. When that is wrong too, the words were misheard, so fix those first.</li>
+      <li><strong>Who is talking to whom.</strong> Many languages have a formal and an informal “you”. Make sure it fits the speakers and stays the same throughout.</li>
+      <li><strong>Jokes and sayings.</strong> A literal translation can be correct and still mean nothing. Write what a native speaker would say.</li>
+      <li><strong>Reading speed.</strong> Watch it once with the sound off. If you can't finish a line in time, shorten it. A common rule of thumb is up to two lines of about 42 characters each.</li>
+    </ol>
+
+    <h2>Use it in VLC</h2>
+    <p>Give the subtitle file the same name as the video, for example <code>trip.mp4</code> and <code>trip.srt</code>, and put both in the same folder. VLC normally loads it by itself. Otherwise, start the video and choose <strong>Subtitle → Add Subtitle File</strong>.</p>
+
+    <h2>Add it to your YouTube video</h2>
+    <p>In YouTube Studio, open <strong>Subtitles</strong>, choose your video and add the language. Then choose to upload a file, and pick the option <strong>with timing</strong>, as an SRT file already has its times. Viewers can turn your subtitles on, and you can add a file for each language.</p>
+
+    <h2>Show it on your own web page</h2>
+    <p>Browsers show a VTT file when you add a <code>track</code> to the video:</p>
+    <pre tabindex="0" role="region" aria-label="Example of a video with subtitles in HTML"><code>&lt;video controls src="trip.mp4"&gt;
+  &lt;track kind="subtitles" src="trip.en.vtt" srclang="en" label="English" default&gt;
+&lt;/video&gt;</code></pre>
+    <p>Keep the video and the subtitles on the same website. Browsers block subtitle files from another site unless that site allows it.</p>
+
+    <h2>When something looks wrong</h2>
+    <ul>
+      <li><strong>Strange symbols instead of letters:</strong> the player is guessing the wrong text encoding. Our files use UTF-8, so choose UTF-8 in the player's subtitle settings.</li>
+      <li><strong>All lines are early or late by the same amount:</strong> your copy of the video starts at a different point, for example because an intro was cut. In VLC, the <kbd>G</kbd> and <kbd>H</kbd> keys shift the subtitles.</li>
+      <li><strong>The delay grows during the video:</strong> your copy runs at a different speed from the one the file was made for. Make the subtitles from the same version of the video.</li>
+      <li><strong>Lines are missing:</strong> speech under loud music is hard to pick out. Add these lines by hand, with their times, in a text editor.</li>
+    </ul>
+
+    <h2>Only subtitle what you may use</h2>
+    <p>Subtitles are a version of what someone said. For your own videos, that's up to you. To publish someone else's video or its translation, you may need the owner's permission. Our <a href="/terms">Terms</a> say more.</p>
+
+    <p><a href="/">Translate a video</a></p>
+  </main>
+  <footer class="foot">
+    <a href="/">Video Translate</a>
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Service</a>
+  </footer>
+</div>
+</body>
+</html>

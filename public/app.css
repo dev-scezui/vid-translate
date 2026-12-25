@@ -215,6 +215,17 @@ button.menu-button { min-width:2.25rem; padding-inline:0; font-size:1.375rem; fo
 /* Without popovers the actions are simply part of the page. */
 @supports not selector(:popover-open) { .menu-button { display:none; } }
 
+/* ---- About the site, on the home page -------------------------------- */
+.about { display:grid; gap:2.5rem; padding-top:2.5rem; border-top:1px solid var(--line); }
+.about :is(p, li) { max-width:40rem; }
+.about :is(ol, ul):not(.lines) { margin:0; padding-inline-start:1.25rem; }
+.about :is(ol, ul):not(.lines) li + li { margin-top:.5rem; }
+.about h3 { margin:1.25rem 0 .25rem; font-size:1.0625rem; font-weight:600; }
+.about h3 + p { margin-top:0; }
+.about p { margin:0 0 .875rem; }
+.about .sample { max-height:none; margin-bottom:.875rem; padding:0; }
+.about .sample li { max-width:none; }
+
 /* ---- Billing --------------------------------------------------------- */
 .billing-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:1rem; }
 .billing-head p { margin:0; color:var(--muted); overflow-wrap:anywhere; }

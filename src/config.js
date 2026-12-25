@@ -121,7 +121,8 @@ function audioCleanupSetting(env) {
 }
 
 /**
- * Google AdSense, shown to users on plans with show_ads. Off unless both values are set.
+ * Google AdSense, shown to users on plans with show_ads. Off unless both values are set;
+ * ADSENSE_CLIENT alone is enough for /ads.txt, which AdSense can check before it approves the site.
  * ADS_PREVIEW=1 instead shows a placeholder where the ad goes, without loading AdSense,
  * to check the layout locally (real ads don't serve on localhost).
  */
@@ -130,7 +131,8 @@ function adsSettings(env) {
   const client = env.ADSENSE_CLIENT?.trim(), slot = env.ADSENSE_SLOT?.trim();
   if (!client && !slot) return null;
   if (!/^ca-pub-\d{10,20}$/.test(client ?? "")) throw new Error('ADSENSE_CLIENT must look like "ca-pub-1234567890123456"');
-  if (!/^\d{5,20}$/.test(slot ?? "")) throw new Error('ADSENSE_SLOT must be the ad unit\'s numeric id, e.g. "1234567890"');
+  if (!slot) return null; // no ad unit yet: waiting for AdSense to approve the site
+  if (!/^\d{5,20}$/.test(slot)) throw new Error('ADSENSE_SLOT must be the ad unit\'s numeric id, e.g. "1234567890"');
   return { client, slot };
 }
 
@@ -178,6 +180,11 @@ export const config = {
 
   // Ads on the free plan: { client, slot } or null
   ads: adsSettings(process.env),
+  // The AdSense account named in /ads.txt.
+  adsenseClient: process.env.ADSENSE_CLIENT?.trim() || null,
+
+  // Selling plans and minute packs. Off by default: the pages and links for it are then hidden.
+  payments: /^(1|true|yes)$/i.test(process.env.PAYMENTS_ENABLED?.trim() ?? ""),
 
   // Proxies in front of the server (Express's "trust proxy")
   trustProxy: trustProxySetting(process.env),

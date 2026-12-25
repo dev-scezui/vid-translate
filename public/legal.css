@@ -1,4 +1,4 @@
-/* Privacy Policy and Terms of Service. Same tokens as index.html. */
+/* Privacy Policy, Terms of Service and the subtitle guide. Same tokens as index.html. */
 :root {
   color-scheme: light dark;
   --bg:#f2f3f7; --surface:#fff; --fg:#151821; --muted:#555c6e; --line:#dcdfe8;
@@ -35,6 +35,7 @@ li + li { margin-top:.4rem; }
 table { width:100%; border-collapse:collapse; font-size:.9375rem; }
 th, td { padding:.6rem .75rem .6rem 0; border-bottom:1px solid var(--line); text-align:start; vertical-align:top; }
 th { font-weight:600; }
+pre { overflow-x:auto; padding:.8rem 1rem; border:1px solid var(--line); border-radius:9px; background:var(--surface); font-size:.9375rem; }
 /* Text the site owner must fill in before going live. */
 mark.todo { padding:0 .2em; border-radius:.2em; background:#ffb3ad; color:#3b0a06; }
 .foot { display:flex; flex-wrap:wrap; gap:.5rem 1.25rem; margin-top:4rem; padding-top:1.25rem; border-top:1px solid var(--line); color:var(--muted); font-size:.875rem; }

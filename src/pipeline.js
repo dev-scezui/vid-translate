@@ -11,11 +11,11 @@ import { translateSegments } from "./services/translate.js";
 import { chargeMinutes, failStaleJobs, purgeExpiredHistory, reserveJob, saveResult, updateJob } from "./store.js";
 
 /*
- * A job's result is sent back on the request that started it. On the Free plan
- * it is never stored: it exists only in this server's memory until sent. On
- * plans with history (plans.history_days), it is also saved to job_results for
- * that many days so the user can reopen it. Job metadata (status, video title,
- * duration) is always kept for quotas.
+ * A job's result is sent back on the request that started it. On plans with
+ * history (plans.history_days), it is also saved to job_results for that many
+ * days so the user can reopen it. On a plan without, it is never stored: it
+ * exists only in this server's memory until sent. Job metadata (status, video
+ * title, duration) is always kept for quotas.
  *
  * If the client disconnects before the result is ready, the job is cancelled
  * and its minutes are refunded (status 'error').
@@ -145,7 +145,7 @@ async function runJob(job) {
     const result = { id: job.id, video, sourceLanguage: transcript.language, targetLanguage, segments };
     await updateJob(job.id, { status: "done", finished_at: new Date().toISOString() });
 
-    // Paid plans keep a copy in their history. A failed save doesn't fail the job.
+    // Plans with history keep a copy. A failed save doesn't fail the job.
     result.history = null;
     if (job.historyDays) {
       try {
@@ -184,7 +184,7 @@ async function claimLength(job, durationSec) {
       ? `this server accepts videos up to ${fmt(limit)}.`
       : job.hasPack
         ? `you can translate videos up to ${fmt(limit)}.`
-        : `the ${job.planName} plan allows up to ${fmt(limit)}. Upgrade or buy a minute pack to translate longer videos.`;
+        : `the ${job.planName} plan allows up to ${fmt(limit)}.${config.payments ? " Upgrade or buy a minute pack to translate longer videos." : ""}`;
     throw Object.assign(new Error(`Video is ${fmt(durationSec)} long; ${reason}`), { expected: true });
   }
   await chargeMinutes(job.id, Math.max(durationSec, MIN_CHARGE_SEC));

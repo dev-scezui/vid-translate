@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { capVideoSec, PACK_MAX_VIDEO_SEC } from "./config.js";
+import { capVideoSec, config, PACK_MAX_VIDEO_SEC } from "./config.js";
 
 /**
  * Data access for users, plans and jobs, backed by Supabase (Postgres).
@@ -36,7 +36,9 @@ function fail(error) {
   let status = 500;
   if (/^PT\d{3}$/.test(error.code ?? "")) status = Number(error.code.slice(2));
   else if (error.code === "23503") status = 400; // foreign key, e.g. unknown plan
-  throw Object.assign(new Error(error.message), { status, code: error.code });
+  // The limit messages suggest paying, which only helps while something is for sale.
+  const message = config.payments ? error.message : error.message.replace("Upgrade, buy a minute pack or wait until", "Wait until");
+  throw Object.assign(new Error(message), { status, code: error.code });
 }
 
 async function q(promise) {
@@ -157,7 +159,7 @@ export const applySubscription = (s) =>
     }),
   );
 
-// ---- Translation history (paid plans) --------------------------------------
+// ---- Translation history (plans with history_days) --------------------------
 
 /** Save a finished result for `days` days. */
 export const saveResult = (jobId, userId, result, days) =>
@@ -227,9 +229,9 @@ export const purgeExpiredHistory = () => q(supabase.rpc("purge_expired_history")
 
 // ---- Shared links -----------------------------------------------------------
 
-const SHARE_COLUMNS = "id, job_id, source_language, target_language, created_at, expires_at, jobs(video, input)";
+const SHARE_COLUMNS = "id, job_id, user_id, source_language, target_language, created_at, expires_at, jobs(video, input)";
 
-const shareItem = (row) => ({ ...historyItem(row, Boolean(row.segments)), id: row.id, jobId: row.job_id });
+const shareItem = (row) => ({ ...historyItem(row, Boolean(row.segments)), id: row.id, jobId: row.job_id, userId: row.user_id });
 
 /** Share a result, or return the link it already has (one per job). */
 export async function addShare({ id, jobId, userId, sourceLanguage, targetLanguage, segments, expiresAt }) {

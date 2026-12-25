@@ -1,4 +1,5 @@
 // A shared page (/w/<id>): the video with its subtitles. The server puts the data in the page.
+import { loadAd } from "/ad.js";
 import { embedOf } from "/lib/embed.js";
 import { createWatch } from "/player.js";
 import { el } from "/session.js";
@@ -24,5 +25,11 @@ if (!share) {
     player.start();
   } else {
     card.prepend(el("p", { className: "note", textContent: "This site's videos can't be played here. Open the original, and follow along below." }));
+  }
+  if (share.ads) {
+    // Below the transcript, away from the player and its buttons, so nobody clicks it by mistake.
+    const ad = el("aside", { className: "ad block", ariaLabel: "Advertisement" }, el("p", { className: "ad-label", textContent: "Advertisements" }));
+    main.append(ad);
+    loadAd(ad, share.ads);
   }
 }

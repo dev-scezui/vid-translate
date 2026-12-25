@@ -19,6 +19,7 @@
   - switch the translation or transcription provider in the admin dashboard (the "Who processes your data" table),
   - move Gemini to a paid key (remove the free-tier callout),
   - change history_days or show_ads in the plans table,
+  - turn payments on (PAYMENTS_ENABLED): say who processes them and what you keep,
   - remove the AdSense script from the top of index.html (it loads for everyone; the Ads section, the table and "On your device" say so).
   Replace every <mark class="todo"> before going live.
 -->
@@ -34,12 +35,11 @@
     <ul>
       <li><strong>Your account.</strong> You sign in with Google. Google shares your name, email address and profile picture with our sign-in provider, Supabase. We use your email address to identify your account and to contact you about it. We don't use your name or picture. We also keep your plan and when you joined.</li>
       <li><strong>A record of each translation.</strong> On every plan we keep the link you entered, the language you chose, the video's title, uploader, platform and length, whether the job worked (and the error if it didn't), and when it ran. We use this to count your monthly translations, to show you your past jobs and to prevent abuse.</li>
-      <li><strong>Transcripts and translations.</strong> On the Free plan we don't store them. The result is sent to your browser and then discarded from our servers, unless you share it (see below). On paid plans, each finished translation is saved to your history for the number of days your plan lists (currently 90 days on Pro and 365 days on Business) and then deleted automatically. You can delete saved items at any time.</li>
+      <li><strong>Transcripts and translations.</strong> Each finished translation is saved in your history, so you can open it again. On the Free plan it's kept for 30 days and then deleted automatically; other plans keep it for 90 or 365 days. You can delete saved items at any time. If you share one, we also keep a copy for its link (see below).</li>
       <li><strong>Links you share.</strong> If you press Share on a translation, on any plan, we store its transcript and translation and create a link. Anyone with the link can see them, with the video's title, uploader and original link, but not who shared it. The link works for 90 days or until you stop sharing, and then we delete what we stored for it. Deleting a translation from your history also ends its link. We ask search engines not to list these pages.</li>
       <li><strong>The video itself.</strong> We download the video temporarily to get its audio, and delete the files when the job ends. The video's description is sent to the translator as background and isn't stored.</li>
-      <li><strong>Payments.</strong> Stripe processes payments. We never see or store your card number. We keep your Stripe customer ID, your subscription's status and renewal date, and the minute packs you bought.</li>
       <li><strong>Page visits.</strong> When you open a page, we record which page it was, when, the site that linked you here, and whether you're on a computer, phone or tablet. To count visitors without cookies, our server turns your IP address and browser type into a code that changes every day. We store the code, not your IP address, and we don't link visits to your account.</li>
-      <li><strong>On your device.</strong> Your sign-in session is kept in your browser's local storage. Our home page loads Google's ad code, so Google's advertising cookies may also be set, on any plan and when you're signed out (see <a href="#ads">Ads</a>).</li>
+      <li><strong>On your device.</strong> Your sign-in session is kept in your browser's local storage. Our home page and some shared pages load Google's ad code, so Google's advertising cookies may also be set, on any plan and when you're signed out (see <a href="#ads">Ads</a>).</li>
     </ul>
 
     <h2>Who processes your data</h2>
@@ -50,20 +50,20 @@
         <tbody>
           <tr><td>Supabase</td><td>Your account, job records, saved translations and page visits</td><td>Database and sign-in</td></tr>
           <tr><td>Google sign-in</td><td>Your Google sign-in</td><td>Logging you in</td></tr>
-          <tr><td>Google Gemini API</td><td>The video's audio, its transcript, and its title, uploader and description</td><td>Transcription and translation</td></tr>
-          <tr><td>Stripe</td><td>Your email address and payment details</td><td>Subscriptions (paid plans) and minute packs</td></tr>
-          <tr><td>Google AdSense</td><td>Device, browser and browsing information, through cookies</td><td>Its ad code loads on our home page for everyone; ads are for the Free plan</td></tr>
+          <tr><td>Groq</td><td>The video's audio</td><td>Transcription</td></tr>
+          <tr><td>Google Gemini API</td><td>The video's transcript, title, uploader and description</td><td>Translation</td></tr>
+          <tr><td>Google AdSense</td><td>Device, browser and browsing information, through cookies</td><td>Its ad code loads on our home page for everyone, and on pages shared from the Free plan; ads are for the Free plan and those shared pages</td></tr>
           <tr><td>Google Fonts</td><td>Your IP address when the page loads its fonts</td><td>Showing the site's typefaces</td></tr>
           <tr><td>The video's site</td><td>Your IP address and browser type, when we show you the video's picture before translating</td><td>Letting you check it's the right video</td></tr>
           <tr><td>The video's site: YouTube, Vimeo, TikTok, Facebook, Instagram, Threads or X</td><td>Your IP address, browser type and what you play, when you open a shared page or press Watch. Their players may set cookies</td><td>Playing the video next to its subtitles</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="callout"><strong>Gemini's free tier:</strong> we currently use Google's Gemini API on its free tier. Under Google's terms for that tier, Google may use the audio and text we send to improve its products, and people at Google may review it. Please don't submit videos with private or sensitive content.</p>
+    <p class="callout"><strong>Gemini's free tier:</strong> we currently use Google's Gemini API on its free tier. Under Google's terms for that tier, Google may use the text we send to improve its products, and people at Google may review it. Please don't submit videos with private or sensitive content.</p>
     <p>We don't sell your personal information.</p>
 
     <h2 id="ads">Ads</h2>
-    <p>The Free plan may show ads from Google AdSense. We don't show ads on paid plans or to signed-out visitors. Google's ad code still loads for everyone who opens our home page, including people on paid plans, so Google receives information such as your IP address and browser type, and may set or read cookies, even when you see no ads.</p>
+    <p>The Free plan may show ads from Google AdSense. So may pages shared from the Free plan, to everyone who opens them, signed in or not. Google's ad code loads on those shared pages, and for everyone who opens our home page, even when you see no ads there. Google then receives information such as your IP address, browser type and the address of the page, and may set or read cookies.</p>
     <ul>
       <li>Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites.</li>
       <li>Google's use of advertising cookies enables it and its partners to serve ads to you based on your visits to this site and/or other sites on the internet.</li>
@@ -75,16 +75,15 @@
     <h2>How long we keep it</h2>
     <ul>
       <li><strong>Account and job records:</strong> for as long as your account exists.</li>
-      <li><strong>Saved translations:</strong> until they expire or you delete them. If you downgrade, they're kept until they expire but locked, and you can still delete them.</li>
+      <li><strong>Saved translations:</strong> until they expire or you delete them.</li>
       <li><strong>Shared links:</strong> 90 days, or until you stop sharing.</li>
       <li><strong>Page visits:</strong> 400 days.</li>
-      <li><strong>Payment records:</strong> as long as tax and accounting law requires.</li>
     </ul>
     <p>To delete your account, email us from the address you sign in with. We'll delete your account, job records, saved translations and shared links within 30 days, except records the law requires us to keep.</p>
 
     <h2>Your rights</h2>
     <p>Depending on where you live, you can ask to see, correct, export or delete your personal data, or object to how we use it. Email <mark class="todo">[your contact email]</mark> and we'll answer within 30 days. If you're in the EEA or the UK, you can also complain to your local data protection authority.</p>
-    <p>Where the GDPR applies, we rely on these legal bases: providing the service you signed up for (your account, translations and billing), our legitimate interest in preventing abuse and enforcing usage limits (job records) and in understanding how the site is used (page visits), and your consent (personalized ads).</p>
+    <p>Where the GDPR applies, we rely on these legal bases: providing the service you signed up for (your account and translations), our legitimate interest in preventing abuse and enforcing usage limits (job records) and in understanding how the site is used (page visits), and your consent (personalized ads).</p>
 
     <h2>Children</h2>
     <p>Video Translate isn't meant for children. You must be at least 13, or older if your country sets a higher age for consenting to data use online.</p>
@@ -96,6 +95,7 @@
     <p><mark class="todo">[Your name or business name]</mark>, <mark class="todo">[your contact email]</mark></p>
   </main>
   <footer class="foot">
+    <a href="/guide">Subtitle guide</a>
     <a href="/">Video Translate</a>
     <a href="/terms">Terms of Service</a>
   </footer>

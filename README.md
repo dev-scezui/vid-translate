@@ -9,8 +9,9 @@ An Express API that takes a public video link (TikTok, YouTube, Instagram, Faceb
 5. **Returns** the result as timestamped text or as downloadable subtitles (`.srt`, `.vtt`, `.txt`), or as a [link](#shared-links) to watch the video with its subtitles
 
 **Privacy by plan:**
-- **Free:** transcripts and translations are never stored, unless the user presses **Share** (see [Shared links](#shared-links)). The result goes back on the request that asked for it, and then it's gone.
-- **Pro and Business:** each finished translation is also saved to the user's **history** for a set number of days, so they can reopen it and re-download subtitles. Users can delete items at any time.
+- **Every plan:** each finished translation is saved to the user's **history** for a set number of days (30 on Free), so they can reopen it, re-download subtitles and share it. Users can delete items at any time.
+- **Shared links** keep their own copy, for 90 days or until the user stops sharing (see [Shared links](#shared-links)).
+- **To store nothing on a plan,** clear its `history_days` in the `plans` table. The result then goes back on the request that asked for it, and it's gone unless the user presses **Share**.
 
 The database also keeps job metadata (status, video title, duration) for usage limits.
 
@@ -151,11 +152,11 @@ Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and
 
 | Plan | Minutes of video per month | Longest video | History | Ads |
 |---|---|---|---|---|
-| `free` (the default for new accounts) | 15 | 3 min | none (nothing stored) | yes, once [set up](#ads-free-plan) |
+| `free` (the default for new accounts) | 15 | 3 min | kept 30 days | yes, once [set up](#ads-free-plan) |
 | `pro` | 300 | 30 min | kept 90 days | no |
 | `business` | 1,200 | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
 
-Users compare and buy plans and minute packs at `/plans`. The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
+Users compare and buy plans and minute packs at `/plans`, once [payments are on](#stripe-billing). The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
 
 - **Monthly minutes:** API costs grow with video length, so plans limit minutes, not the number of translations. A job takes its video's full length (at least 10 seconds), also when it only translates an earlier transcript into another language. The length is checked against the minutes left as soon as it's known, before downloading. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the minutes are refunded. They reset on the 1st of each month (UTC). Once a user runs out, `POST /api/jobs` returns `402`.
 - **Jobs at once:** a user can have 10 unfinished jobs, so nobody fills the queue alone. `POST /api/jobs` returns `429` beyond that.
@@ -188,6 +189,8 @@ What a 2-hour video needs, measured on synthetic audio on a desktop PC (one code
 To find out whether your host copes, set `MAX_DURATION_SEC=7200` there and translate one video of nearly 2 hours from an account on Business. This uses your real API quota. If it fails, remove the setting.
 
 ## Stripe billing
+
+**Payments are off by default.** Until you set `PAYMENTS_ENABLED=1`, the Plans and Billing links are hidden, `/plans` and `/billing` redirect to the home page, checkout and the portal answer `503`, and the limit messages don't suggest upgrading. The webhook still works, so anything already paid for keeps being recorded. Before you turn payments on, add terms for them to `public/terms.html` and the payment provider to `public/privacy.html`. Don't turn them off while people have active subscriptions, as they couldn't cancel in the app.
 
 Paid plans are monthly Stripe subscriptions ([minute packs](#minute-packs) are one-time payments through the same checkout and webhook):
 
@@ -242,9 +245,13 @@ Then subscribe through the UI using the test card `4242 4242 4242 4242`, any fut
 
 ## Ads (Free plan)
 
-Users on plans with `plans.show_ads` (only `free`, by default) see one Google AdSense unit, below the progress and result area. Paid plans and signed-out visitors see no ads. The AdSense script at the top of `public/index.html`, there for AdSense's site review, still loads for everyone who opens the home page, and the privacy policy says so. Once the site is approved you can remove it, because the page loads the script itself when it shows an ad; then update the privacy policy too. Paid plan cards list "No ads" as a feature.
+Users on plans with `plans.show_ads` (only `free`, by default) see one Google AdSense unit, below the progress and result area. Paid plans see no ads there, and neither do signed-out visitors.
 
-1. **Apply to AdSense** at [adsense.google.com](https://adsense.google.com) with your public domain. AdSense won't approve a site without a privacy policy and terms, so finish `public/privacy.html` and `public/terms.html` first (see below). Approval can take days to weeks.
+[Shared pages](#shared-links) (`/w/…`) show the same unit below the transcript, to everyone who opens them, if the person who shared the link is on a plan with ads and has no pack minutes. This is checked on every visit, so upgrading removes the ads from existing links too. Pages with an ad get a looser Content-Security-Policy, the only kind AdSense supports (`adPolicy` in `src/share.js`); the others keep the strict one.
+
+The AdSense script at the top of `public/index.html`, there for AdSense's site review, still loads for everyone who opens the home page, and the privacy policy says so. Once the site is approved you can remove it, because the page loads the script itself when it shows an ad; then update the privacy policy too. Paid plan cards list "No ads" as a feature.
+
+1. **Apply to AdSense** at [adsense.google.com](https://adsense.google.com) with your public domain. AdSense won't approve a site without a privacy policy and terms, so finish `public/privacy.html` and `public/terms.html` first (see below). Set `ADSENSE_CLIENT` before you apply, so that `/ads.txt` answers. Google's reviewers don't sign in, so what they judge is the text on the home page, `/guide` and the legal pages. Approval can take days to weeks.
 2. **Create an ad unit.** Under **Ads → By ad unit**, create a **Display ad** (responsive). From its code, copy `data-ad-client` into `ADSENSE_CLIENT` and `data-ad-slot` into `ADSENSE_SLOT`, then restart the server.
 3. **Turn off Auto ads** for the site (**Ads → By site**). Otherwise AdSense places extra ads anywhere on the page.
 4. **Set up consent.** Under **Privacy & messaging**, publish a **European regulations** message. Google requires a certified consent banner for visitors from the EEA, the UK and Switzerland, and this one needs no code.
@@ -255,9 +262,10 @@ Notes:
 - **Previewing locally:** AdSense doesn't serve ads on `localhost`, and serves none at all before your site is approved. Set `ADS_PREVIEW=1` to show a placeholder of the same size where the ad goes, without loading AdSense. It overrides `ADSENSE_CLIENT`, so remove it before you deploy. The server logs which ad mode it started in.
 - Run on `localhost`, the unit is marked as a test ad (`data-adtest="on"`), so testing doesn't earn money or count as invalid clicks. Never click ads on your live site yourself, since AdSense can close your account for it.
 - If an ad blocker blocks the script, or AdSense has no ad to show, the slot is hidden.
+- **YouTube's rules:** a page with a YouTube player may only carry ads if it has [enough of value besides the YouTube content](https://developers.google.com/youtube/terms/developer-policies). Shared pages rely on the transcript and translation for that. Keep the ad off the player and away from its buttons.
 - To show ads on another plan, or stop them on Free, change `show_ads` in the `plans` table.
 
-**Privacy Policy and Terms.** `public/privacy.html` and `public/terms.html` are served at `/privacy` and `/terms`, and linked from the footer and the sign-in card. Google's OAuth consent screen also asks for these links before you publish it. Fill in the highlighted placeholders (your name or business, contact email, governing law) before going live. The privacy page describes the current setup (Gemini on its free tier for transcription and translation, Supabase, Stripe, AdSense), so update it if you change providers or move to a paid Gemini key. These pages are a starting point, not legal advice.
+**Privacy Policy and Terms.** `public/privacy.html` and `public/terms.html` are served at `/privacy` and `/terms`, and linked from the footer and the sign-in card. Google's OAuth consent screen also asks for these links before you publish it. Fill in the highlighted placeholders (your name or business, contact email, governing law) before going live. The privacy page describes the current setup (Groq for transcription, Gemini on its free tier for translation, Supabase, AdSense), so update it if you change providers or move to a paid Gemini key. These pages are a starting point, not legal advice.
 
 ## Scaling
 
@@ -275,7 +283,7 @@ Send the signed-in user's Supabase access token as `Authorization: Bearer <token
 
 ### `GET /api/config`
 
-Public. Returns `{ supabaseUrl, supabaseAnonKey, ads }`. A client needs the first two to [sign in with Google](https://supabase.com/docs/guides/auth/social-login/auth-google). `ads` is `{ client, slot }`, the AdSense unit, `{ preview: true }` with `ADS_PREVIEW`, or `null` when ads are off.
+Public. Returns `{ supabaseUrl, supabaseAnonKey, ads, payments }`. A client needs the first two to [sign in with Google](https://supabase.com/docs/guides/auth/social-login/auth-google). `ads` is `{ client, slot }`, the AdSense unit, `{ preview: true }` with `ADS_PREVIEW`, or `null` when ads are off. `payments` says whether plans are for sale.
 
 ### `GET /api/me`
 
@@ -380,9 +388,9 @@ The result comes back in the same three ways as `POST /api/jobs`. The event stre
 
 In the web UI, every result has an **Also translate into** menu below the transcript. The new translation appears above the one it came from, which stays on the page.
 
-### History (Pro and Business)
+### History
 
-On plans with history (`plans.history_days`), a finished job is saved, and its result includes `"history": { "saved": true, "expiresAt": "…" }`. On plans without history, these endpoints return `402` with `"upgrade": true`.
+On plans with history (`plans.history_days`; every plan by default), a finished job is saved, and its result includes `"history": { "saved": true, "expiresAt": "…" }`. On plans without history, these endpoints return `402` with `"upgrade": true`.
 
 - `GET /api/history`: saved translations, newest first, without segments. Use `?limit=` (up to 100) and `?before=<createdAt of the last item>` to page through.
 - `GET /api/history/:id`: one item with its `segments`. Add `?format=srt|vtt|txt&track=…` to download it as a file.
@@ -398,6 +406,7 @@ Items expire after the plan's `history_days`, and every server deletes expired i
 - **Instagram, Threads and X:** these embed the whole post and don't say how far its video is, so the subtitles run on a timer. The user plays the video, presses **Start subtitles**, and lines them up with **−0.5s**, **+0.5s** or by clicking the line they hear. Instagram shows some posts only as a preview that opens Instagram.
 - **Other sites:** the page shows the transcript and a link to the original. `src/lib/embed.js` recognizes the links, and `public/player.js` has the players.
 - **What is stored:** the transcript and translation, for 90 days (`SHARE_DAYS` in `src/share.js`) or until the user stops sharing. In **History** on the home page, a shared translation has a **Copy link** button, and its ⋮ menu has **Stop sharing**. On plans without history, the list shows only the shared ones. Deleting a translation ends its link too.
+- **Ads:** links shared from the Free plan show one, once [ads are set up](#ads-free-plan).
 - **What the page shows:** never who shared it. Personal tracking parts of the video's link are removed. Search engines are asked not to index it.
 - **Takedowns:** `DELETE /api/admin/shares/:id` removes anyone's link; the id is the last part of its address. Shared pages link to the takedown section of the terms, so fill in the contact email there.
 - **Analytics:** visits to shared pages are counted together as `/w`.
@@ -465,8 +474,9 @@ See `.env.example`. The main settings:
 | `WHISPER_MODEL` / `WHISPER_IMAGE_TAG` | `Systran/faster-whisper-small` / `0.9.0-rc.3-cpu` | Only used by `compose.whisper.yaml` |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` | (none) | Required |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | (none) | Billing. Without them, paid plans can't be bought |
+| `PAYMENTS_ENABLED` | (off) | `1` turns on selling plans and minute packs. See [Stripe billing](#stripe-billing) |
 | `APP_URL` | `http://localhost:3000` | Where Checkout and the portal send users back to |
-| `ADSENSE_CLIENT` / `ADSENSE_SLOT` | (none) | The AdSense ad unit shown on the Free plan (see [Ads](#ads-free-plan)). Without them, no ads are shown |
+| `ADSENSE_CLIENT` / `ADSENSE_SLOT` | (none) | The AdSense ad unit shown on the Free plan and on links shared from it (see [Ads](#ads-free-plan)). Without both, no ads are shown. `ADSENSE_CLIENT` alone turns on `/ads.txt`, for the site review |
 | `ADS_PREVIEW` | (off) | `1` shows a placeholder where the ad goes, to check the layout locally |
 | `AUDIO_CLEANUP` | `light` | Audio processing before transcription. `light` cuts rumble below 80 Hz and boosts quiet speech. `denoise` also reduces steady noise such as hiss or fans; speech models often do worse on denoised audio, so compare on your own videos first. `off` skips both |
 | `MAX_DURATION_SEC` | `3600` | A global cap on video length, applied on top of each plan's limit. The plan cards show the lower of the two. See [Long videos](#long-videos) before raising it |

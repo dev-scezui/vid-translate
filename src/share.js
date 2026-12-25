@@ -6,13 +6,13 @@ import express from "express";
 import { requireAdmin, requireUser } from "./auth.js";
 import { config } from "./config.js";
 import { publicLink } from "./lib/embed.js";
-import { addShare, deleteShare, getJobForUser, getShare, listShares, purgeExpiredShares } from "./store.js";
+import { addShare, deleteShare, getJobForUser, getShare, getUsage, listShares, purgeExpiredShares } from "./store.js";
 
 /*
  * Links that let anyone watch a video with its translated subtitles, at /w/<id>.
  * The page plays the video in its own site's player; no video is stored here.
  *
- * Results aren't stored on every plan, so the browser sends its copy back when the
+ * Results aren't always stored (a plan may have no history), so the browser sends its copy back when the
  * user presses Share. Each result carries a signature (shareToken), so only text this
  * server produced can be published: nobody can put words of their own on our pages.
  */
@@ -92,19 +92,34 @@ const template = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.met
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // The page shows text from other people's videos, so nothing but our files and the players can run.
+const POLICY = [
+  "default-src 'self'",
+  "script-src 'self' https://www.youtube.com https://player.vimeo.com https://connect.facebook.net",
+  "style-src 'self' https://fonts.googleapis.com",
+  "font-src https://fonts.gstatic.com",
+  "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.tiktok.com https://www.facebook.com https://web.facebook.com " +
+    "https://www.instagram.com https://www.threads.com https://platform.twitter.com",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/**
+ * The policy for a page with a Google ad. Ads come from domains that keep changing, so
+ * AdSense only works with this kind (https://support.google.com/adsense/answer/16283098):
+ * our own scripts carry a nonce, and only they and what they load can run. Browsers that
+ * know nonces ignore 'unsafe-inline', https: and http:, which are there for old ones.
+ */
+const adPolicy = (nonce) => [
+  `script-src 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' 'unsafe-inline' https: http:`,
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const HEADERS = {
-  "Content-Security-Policy": [
-    "default-src 'self'",
-    "script-src 'self' https://www.youtube.com https://player.vimeo.com https://connect.facebook.net",
-    "style-src 'self' https://fonts.googleapis.com",
-    "font-src https://fonts.gstatic.com",
-    "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.tiktok.com https://www.facebook.com https://web.facebook.com " +
-      "https://www.instagram.com https://www.threads.com https://platform.twitter.com",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join("; "),
   "X-Content-Type-Options": "nosniff",
   // YouTube's player needs to know which site it's on, but no one needs the link itself.
   "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -112,9 +127,21 @@ const HEADERS = {
   "Cache-Control": "no-store", // a link that is no longer shared must stop working at once
 };
 
-function render(share) {
+/** The ad to show on a shared page, or null. It depends on the plan of whoever shared it, as it is now. */
+async function adsFor(share) {
+  if (!share || !config.ads) return null;
+  try {
+    return (await getUsage(share.userId))?.showAds ? config.ads : null;
+  } catch (err) {
+    console.error("could not check a shared page's plan, so it has no ad:", err.message);
+    return null;
+  }
+}
+
+function render(share, ads, nonce) {
   const { video, targetLanguage } = share ?? {};
   const values = {
+    nonce,
     title: share ? `${video?.title ?? "Video"} · ${targetLanguage} subtitles` : "Link not found",
     description: share ? `Watch this video with ${targetLanguage} subtitles.` : "This link has expired or is no longer shared.",
   };
@@ -127,6 +154,7 @@ function render(share) {
     sourceLanguage: share.sourceLanguage,
     targetLanguage,
     segments: share.segments,
+    ...(ads && { ads }),
   };
   return template.replace(/\{\{(\w+)\}\}/g, (_, name) =>
     // "<" is escaped so that no text can end the <script> it's in.
@@ -135,7 +163,11 @@ function render(share) {
 
 shareRouter.get("/w/:id", async (req, res) => {
   const share = SHARE_ID.test(req.params.id) ? await getShare(req.params.id) : null;
-  res.status(share ? 200 : 404).set(HEADERS).type("html").send(render(share));
+  const ads = await adsFor(share);
+  const nonce = crypto.randomBytes(16).toString("base64");
+  res.status(share ? 200 : 404)
+    .set({ ...HEADERS, "Content-Security-Policy": ads?.client ? adPolicy(nonce) : POLICY })
+    .type("html").send(render(share, ads, nonce));
 });
 
 setInterval(() => {

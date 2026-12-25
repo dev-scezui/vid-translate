@@ -11,16 +11,16 @@
 <meta property="og:site_name" content="Video Translate">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<script defer src="/visit.js"></script>
+<script nonce="{{nonce}}" defer src="/visit.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
 <link rel="stylesheet" href="/app.css">
 <script type="application/json" id="share">{{data}}</script>
-<script type="module" src="/watch.js"></script>
+<script nonce="{{nonce}}" type="module" src="/watch.js"></script>
 </head>
 <body>
-<!-- Served by src/share.js, which fills in the placeholders and allows no inline scripts or styles. -->
+<!-- Served by src/share.js, which fills in the placeholders and allows no inline scripts. Every script needs the nonce, for pages with an ad. -->
 <div class="page">
   <header class="top">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Video Translate</a>

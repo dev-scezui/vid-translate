@@ -6,6 +6,7 @@ import express from "express";
  * Minute packs through checkout and the Stripe webhook. Stripe and the database
  * are faked: `sessions` holds what Stripe would answer, `saved` what we stored.
  */
+process.env.PAYMENTS_ENABLED = "1";
 process.env.STRIPE_SECRET_KEY = "sk_test_fake";
 process.env.STRIPE_WEBHOOK_SECRET = "whsec_fake";
 const src = (path) => new URL(`../src/${path}`, import.meta.url).href;
@@ -49,6 +50,7 @@ mock.module(src("store.js"), {
   },
 });
 const { billingRouter } = await import(src("billing.js"));
+const { config } = await import(src("config.js"));
 
 let server, base;
 before(async () => {
@@ -58,6 +60,7 @@ before(async () => {
 });
 after(() => server.close());
 beforeEach(() => {
+  config.payments = true;
   saved = []; created = []; synced = []; listed = []; customer = "cus_1";
   sessions = {
     cs_1: {
@@ -158,4 +161,21 @@ test("someone who never paid has an empty history, without asking Stripe", async
   customer = "cus_test";
   charges = Object.assign(new Error("No such customer"), { code: "resource_missing", param: "customer" });
   assert.deepEqual(await (await fetch(base + "/api/billing/history")).json(), { payments: [], next: null });
+});
+
+test("while payments are off, nothing is for sale and the pages lead home", async () => {
+  config.payments = false;
+  for (const path of ["/plans", "/billing", "/plans.html"]) {
+    const r = await fetch(base + path, { redirect: "manual" });
+    assert.deepEqual([r.status, r.headers.get("location")], [302, "/"], path);
+  }
+  assert.equal((await post("/api/billing/checkout", { pack: "pack100" })).status, 503);
+  assert.equal((await post("/api/billing/portal")).status, 503);
+  assert.equal((await fetch(base + "/api/billing/history")).status, 503);
+  assert.equal(created.length, 0);
+  assert.ok((await (await fetch(base + "/api/packs")).json()).every((p) => !p.purchasable));
+
+  // What was paid before is still recorded.
+  assert.equal((await event("checkout.session.completed", { id: "cs_1", mode: "payment" })).status, 200);
+  assert.deepEqual(saved, [purchase]);
 });

@@ -13,6 +13,8 @@ export async function startSession(onAccount) {
   const r = await fetch("/api/config");
   if (!r.ok) throw new Error("The server didn't send its sign-in settings");
   const config = await r.json();
+  // Links to the plans and billing pages, hidden until it's known that payments are on.
+  for (const link of document.querySelectorAll("[data-payments]")) link.hidden = !config.payments;
   sb = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { flowType: "pkce" } });
   const signOutButton = document.getElementById("sign-out");
   signOutButton.onclick = signOut;

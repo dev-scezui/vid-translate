@@ -7,7 +7,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
 const src = (path) => new URL(`../src/${path}`, import.meta.url).href;
 
 const JOB = "11111111-1111-4111-8111-111111111111";
-let links, job, storeError;
+let links, job, storeError, usage;
 mock.module(src("auth.js"), {
   namedExports: {
     requireUser: (req, _res, next) => { req.user = { id: req.get("x-user") ?? "ana" }; next(); },
@@ -32,9 +32,11 @@ mock.module(src("store.js"), {
       links = links.filter((l) => l.id !== id || (userId && l.userId !== userId));
       return links.length < before;
     },
+    getUsage: async (userId) => usage(userId),
     purgeExpiredShares: async () => {},
   },
 });
+const { config } = await import(src("config.js"));
 const { shareRouter, withShareToken } = await import(src("share.js"));
 
 let server, base;
@@ -50,6 +52,8 @@ after(() => server.close());
 beforeEach(() => {
   links = [];
   storeError = null;
+  config.ads = null;
+  usage = () => assert.fail("the plan only matters when ads are on");
   job = {
     id: JOB, status: "done", input: { url: "https://vm.tiktok.com/ZM1/" },
     video: { title: "Ana cooks", uploader: "Ana", platform: "TikTok", webpageUrl: "https://www.tiktok.com/@ana/video/123?_t=who-shared-it" },
@@ -115,6 +119,39 @@ test("text from a video can't break out of the page", async () => {
   assert.equal(dataIn(html).title, job.video.title);
   assert.deepEqual(dataIn(html).segments, evil.segments);
   assert.doesNotMatch(page.headers.get("content-security-policy"), /unsafe/);
+});
+
+test("links shared from a plan with ads show one, under the policy AdSense needs", async (t) => {
+  const { share: link } = await (await share(result())).json();
+  const open = async (path = link.path) => {
+    const page = await fetch(base + path);
+    return { status: page.status, policy: page.headers.get("content-security-policy"), html: await page.text() };
+  };
+  const strict = (await open()).policy;
+  config.ads = { client: "ca-pub-1234567890123456", slot: "1234567890" };
+  usage = (userId) => ({ showAds: userId === "ana" });
+
+  const page = await open();
+  assert.deepEqual(dataIn(page.html).ads, config.ads);
+  const nonce = /script-src 'nonce-([^']+)' 'strict-dynamic'/.exec(page.policy)[1];
+  const scripts = page.html.match(/<script [^>]*src=[^>]*>/g);
+  assert.equal(scripts.length, 2);
+  for (const tag of scripts) assert.ok(tag.includes(`nonce="${nonce}"`), tag);
+  assert.ok(!(await open()).policy.includes(nonce)); // a new one each time
+
+  // No ad on a page with nothing to read, or one from someone on a paid plan.
+  const missing = await open("/w/AAAAAAAAAAAAAAAA");
+  assert.deepEqual([missing.status, missing.policy, dataIn(missing.html)], [404, strict, null]);
+  usage = () => ({ showAds: false });
+  const paid = await open();
+  assert.equal(paid.policy, strict);
+  assert.ok(!("ads" in dataIn(paid.html)));
+
+  // The page matters more than its ad.
+  t.mock.method(console, "error", () => {});
+  usage = () => { throw new Error("database down"); };
+  const unsure = await open();
+  assert.deepEqual([unsure.status, unsure.policy], [200, strict]);
 });
 
 test("a link stops working when its owner or an admin removes it", async () => {

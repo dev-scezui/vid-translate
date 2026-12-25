@@ -1,7 +1,7 @@
 import express from "express";
 import Stripe from "stripe";
 import { requireUser } from "./auth.js";
-import { capVideoSec, PACK_MAX_VIDEO_SEC } from "./config.js";
+import { capVideoSec, config, PACK_MAX_VIDEO_SEC } from "./config.js";
 import {
   applySubscription, getBillingUser, getPackById, getPlanById, listPacks, listPlans, savePackPurchase, saveStripeCustomer,
 } from "./store.js";
@@ -14,6 +14,9 @@ import {
  * Minute packs are one-time payments through the same checkout ({ pack } instead of
  * { plan }). The webhook records each paid session, and any refund of it.
  * Prices and amounts live in Stripe; each paid row in `plans` and `packs` points at a Stripe Price id.
+ *
+ * All of it is off unless PAYMENTS_ENABLED is set. Only the webhook always answers,
+ * so what someone already paid for keeps being recorded.
  */
 
 const secretKey = process.env.STRIPE_SECRET_KEY;
@@ -34,6 +37,7 @@ export const stripe = secretKey
 const ACTIVE = new Set(["active", "trialing", "past_due"]);
 
 function requireStripe(_req, res, next) {
+  if (!config.payments) return res.status(503).json({ error: "Payments are turned off" });
   if (!stripe) return res.status(503).json({ error: "Billing is not configured (set STRIPE_SECRET_KEY)" });
   next();
 }
@@ -101,11 +105,14 @@ async function priceDetails(id) {
 const withPrice = async ({ stripe_price_id, ...item }) => ({
   ...item,
   paid: Boolean(stripe_price_id),
-  purchasable: Boolean(stripe && stripe_price_id),
+  purchasable: Boolean(config.payments && stripe && stripe_price_id),
   price: await priceDetails(stripe_price_id),
 });
 
 export const billingRouter = express.Router();
+
+/** While payments are off, old links to their pages lead home. Mounted before the static files. */
+billingRouter.get(["/plans", "/plans.html", "/billing", "/billing.html"], (_req, res, next) => (config.payments ? next() : res.redirect("/")));
 
 /** Stripe webhook. Needs the raw body for signature checks, so mount this router before express.json(). */
 billingRouter.post("/api/stripe/webhook", express.raw({ type: "application/json" }), async (req, res) => {
