@@ -494,6 +494,7 @@ See `.env.example`. The main settings:
 | `MAX_DURATION_SEC` | `3600` | A global cap on video length, applied on top of each plan's limit. The plan cards show the lower of the two. See [Long videos](#long-videos) before raising it |
 | `MAX_CONCURRENT_JOBS` | `2` | |
 | `YT_DLP_COOKIES` | (none) | A cookies.txt file, which helps with Instagram and Facebook |
+| `YOUTUBE_PROXY` | (none) | A proxy for YouTube links only, such as `http://host:port` or `socks5://host:port`, for servers whose address YouTube blocks |
 
 ## Notes
 

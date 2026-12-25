@@ -23,12 +23,16 @@ function parseProgress(line) {
   return { fraction: fraction === null ? null : Math.min(1, fraction), detail };
 }
 
-function baseArgs() {
+const isYouTube = (url) => /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(url).hostname);
+
+function baseArgs(url) {
   // YouTube needs a JavaScript runtime for some of its sources, and yt-dlp only looks for Deno by itself.
   const args = ["--no-playlist", "--no-warnings", "--js-runtimes", `node:${process.execPath}`];
   // Some platforms (Instagram, Facebook) rate-limit or require a session for
   // anonymous requests; a Netscape cookies.txt helps there.
   if (process.env.YT_DLP_COOKIES) args.push("--cookies", process.env.YT_DLP_COOKIES);
+  // The lookup and the download both need it: YouTube's media links only work from the address that asked for them.
+  if (config.youtubeProxy && isYouTube(url)) args.push("--proxy", config.youtubeProxy);
   return args;
 }
 
@@ -52,7 +56,7 @@ export async function getVideoInfo(url, signal) {
 async function fetchVideoInfo(url, signal) {
   const threadsCode = threadsPostCode(url);
   if (threadsCode) return getThreadsVideo(threadsCode, signal);
-  const out = await run(config.ytDlpPath, [...baseArgs(), "--dump-single-json", url], { timeoutMs: 2 * 60 * 1000, signal });
+  const out = await run(config.ytDlpPath, [...baseArgs(url), "--dump-single-json", url], { timeoutMs: 2 * 60 * 1000, signal });
   const info = JSON.parse(out);
   return {
     id: info.id,
@@ -74,7 +78,7 @@ export async function downloadMedia(url, dir, signal, onProgress = () => {}) {
   await fs.mkdir(dir, { recursive: true });
   let reportedAt = 0;
   const out = await run(config.ytDlpPath, [
-    ...baseArgs(),
+    ...baseArgs(url),
     // --print silences yt-dlp, so progress has to be asked for explicitly.
     "--progress", "--newline", "--progress-template", PROGRESS_TEMPLATE,
     "-f", "bestaudio/best",

@@ -5,12 +5,13 @@ import express from "express";
 /* Looking up a link before a job starts, over HTTP. Sign-in and yt-dlp are mocked. */
 const src = (path) => new URL(`../src/${path}`, import.meta.url).href;
 
-let lookups, answer;
+process.env.YOUTUBE_PROXY = "http://warp:8080";
+let lookups, answer, lastArgs;
 mock.module(src("auth.js"), {
   namedExports: { requireUser: (req, _res, next) => { req.user = { id: req.get("x-user") ?? "ana" }; next(); } },
 });
 mock.module(src("lib/exec.js"), {
-  namedExports: { run: async (_cmd, args, { signal }) => { lookups.push(args.at(-1)); return JSON.stringify(await answer(signal)); } },
+  namedExports: { run: async (_cmd, args, { signal }) => { lastArgs = args; lookups.push(args.at(-1)); return JSON.stringify(await answer(signal)); } },
 });
 const { previewRouter } = await import(src("preview.js"));
 const { getVideoInfo } = await import(src("services/download.js"));
@@ -43,6 +44,12 @@ test("says which video a link leads to, and the job reuses it", async () => {
   });
   assert.equal((await getVideoInfo(url)).title, "Ana cooks");
   assert.deepEqual(lookups, [url]);
+});
+
+test("only YouTube links go through YOUTUBE_PROXY", async () => {
+  const proxyFor = async (url) => { await getVideoInfo(url); return lastArgs.includes("--proxy") ? lastArgs[lastArgs.indexOf("--proxy") + 1] : null; };
+  for (const url of ["https://www.youtube.com/watch?v=a", "https://youtu.be/a", "https://m.youtube.com/shorts/a"]) assert.equal(await proxyFor(url), "http://warp:8080");
+  for (const url of ["https://www.tiktok.com/@a/video/1", "https://notyoutube.com/a", "https://example.com/youtube.com"]) assert.equal(await proxyFor(url), null);
 });
 
 test("looks the video up again after 10 minutes", async (t) => {

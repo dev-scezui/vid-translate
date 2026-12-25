@@ -157,6 +157,8 @@ export const config = {
   tmpDir: process.env.TMP_DIR ?? path.join(os.tmpdir(), "vid-translate"),
 
   ytDlpPath: process.env.YT_DLP_PATH ?? "yt-dlp",
+  // Proxy for YouTube links only: YouTube often refuses requests from hosting providers' addresses.
+  youtubeProxy: process.env.YOUTUBE_PROXY || null,
   ffmpegPath: process.env.FFMPEG_PATH ?? "ffmpeg",
   ffprobePath: process.env.FFPROBE_PATH ?? "ffprobe",
   // Reject videos longer than this (seconds). 0 = no limit.
