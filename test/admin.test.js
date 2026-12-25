@@ -185,7 +185,7 @@ test("activating a model makes new jobs use it at once", async () => {
   assert.deepEqual((await activeModels()).translation, expected, "the cached choice was dropped");
   const listed = await (await call("/api/admin/models", { cookie })).json();
   assert.deepEqual(listed.inUse.translation, expected);
-  assert.deepEqual(listed.keys, { claude: false, gemini: true, whisper: true });
+  assert.deepEqual(listed.keys, { claude: false, gemini: true, groq: true, whisper: true });
 
   const effort = await call(`/api/admin/models/${added.id}`, { method: "PATCH", headers: fromPage, cookie, body: { effort: "" } });
   assert.equal((await effort.json()).effort, null);

@@ -69,6 +69,7 @@ export function readThreadsPage(html, code) {
     durationSec: manifestDuration(media.video_dash_manifest),
     webpageUrl: `https://www.threads.com/t/${code}`,
     description: captions.join("\n\n") || null,
+    thumbnail: media.image_versions2?.candidates?.[0]?.url ?? null,
     mediaUrl: media.video_versions[0].url,
   };
 }

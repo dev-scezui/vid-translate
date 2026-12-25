@@ -5,7 +5,7 @@ import { renderAnalytics } from "./analytics.js";
 import { $, h } from "./dom.js";
 
 const TASKS = ["translation", "transcription"];
-const PROVIDER_NAMES = { claude: "Claude", gemini: "Gemini", whisper: "Whisper" };
+const PROVIDER_NAMES = { claude: "Claude", gemini: "Gemini", groq: "Groq", whisper: "Whisper" };
 const HEADERS = { "X-Admin-Request": "1" };
 
 const loginView = $("#login-view");

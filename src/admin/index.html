@@ -238,9 +238,10 @@
       </div>
       <form class="add" data-task="translation">
         <h3>Add a translation model</h3>
+        <p class="muted hint">Groq model ids include the maker, such as openai/gpt-oss-120b. A Groq model must support strict structured outputs.</p>
         <div class="field">
           <label for="translation-provider">Provider</label>
-          <select id="translation-provider" name="provider" autocomplete="off"><option value="claude">Claude</option><option value="gemini">Gemini</option></select>
+          <select id="translation-provider" name="provider" autocomplete="off"><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="groq">Groq</option></select>
         </div>
         <div class="field">
           <label for="translation-model">Model id</label>

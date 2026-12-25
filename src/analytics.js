@@ -47,11 +47,13 @@ export function visitorCode(ip, userAgent, now = new Date()) {
  */
 export function readVisit(body) {
   const text = (value) => (typeof value === "string" ? value.trim().toLowerCase() : "");
-  if (!PAGES.has(body?.path)) return null;
+  // Shared links count together as "/w": which one was opened isn't recorded.
+  const page = typeof body?.path === "string" && /^\/w\/[\w-]{16}$/.test(body.path) ? "/w" : body?.path;
+  if (page !== "/w" && !PAGES.has(page)) return null;
   const campaign = text(body.source).replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 60);
   const referrer = text(body.referrer).replace(/^www\./, "");
   const entry = Boolean(campaign) || !(body.internal === true || RETURNED_FROM.test(referrer));
-  return { path: body.path, entry, source: entry ? campaign || (HOST.test(referrer) ? referrer : null) : null };
+  return { path: page, entry, source: entry ? campaign || (HOST.test(referrer) ? referrer : null) : null };
 }
 
 // A page view writes to the database without a sign-in, so each address gets a limit.

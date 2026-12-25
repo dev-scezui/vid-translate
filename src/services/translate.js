@@ -1,8 +1,9 @@
 import * as claude from "./translators/claude.js";
 import * as gemini from "./translators/gemini.js";
+import * as groq from "./translators/groq.js";
 
 // Each provider has its own request flow: `translateChunk`, `writeNotes` and `parallelRequests`.
-const PROVIDERS = { claude, gemini };
+const PROVIDERS = { claude, gemini, groq };
 
 const SEGMENTS_PER_REQUEST = 100;
 const CONTEXT_SEGMENTS = 5;
@@ -11,7 +12,7 @@ const CONTEXT_SEGMENTS = 5;
  * Translate timed segments, keeping one translation per segment so subtitle
  * timing is preserved.
  * @param {{start: number, end: number, text: string}[]} segments
- * @param {{translator: {provider: "claude"|"gemini", model: string, effort: string|null},
+ * @param {{translator: {provider: "claude"|"gemini"|"groq", model: string, effort: string|null},
  *   video?: {title?: string|null, uploader?: string|null, description?: string|null}}} opts
  *   `translator` is the model to use (see models.js). `video` is background for
  *   the translator: names, terms and the topic.

@@ -79,9 +79,10 @@
           <option>Vietnamese</option>
         </select>
       </div>
-      <button class="primary">Translate</button>
+      <button class="primary">Check video</button>
       <p class="error" id="url-error">⚠ Enter a full link, starting with https://</p>
     </form>
+    <div id="preview" role="status"></div>
     <p class="status" id="status" role="status"></p>
     <div id="out"></div>
     <aside id="ad" class="ad block" aria-label="Advertisement" hidden>
@@ -96,8 +97,12 @@
 </div>
 <script src="/lib/supabase.js"></script>
 <script type="module">
-import { FORMATS, formatClock, groupDialog } from "/lib/subtitles.js";
+import { embedOf } from "/lib/embed.js";
+import { FORMATS, formatClock } from "/lib/subtitles.js";
+import { createMenu } from "/menu.js";
+import { createWatch } from "/player.js";
 import { api, ask, button, el, notify, signInWithGoogle, signOut, startSession } from "/session.js";
+import { createTranscript } from "/transcript.js";
 try { localStorage.removeItem("vt_api_key"); } catch {} // left over from API-key sign-in
 let account = null; // { id, email } while signed in
 const accountEl = document.getElementById("account"), signin = document.getElementById("signin");
@@ -136,53 +141,192 @@ function showAd(show) {
   (window.adsbygoogle = window.adsbygoogle || []).push({}); // runs once the script loads; the slot must be visible by then
 }
 
-// ---- History (paid plans) ----
+// ---- History: saved translations (paid plans), and the links to shared ones (any plan) ----
 const historyEl = document.getElementById("history");
+const PAGE = 20;
 let historyEnabled = null;
-const historyTitle = () => el("h2", { textContent: "History" });
+let saved = [], moreSaved = false; // the translations loaded so far, newest first
+let links = new Map(); // job id -> its shared link
+let loads = 0;
+/** Load the list, or the page after `before`. */
 async function loadHistory(before) {
-  historyEl.hidden = !account;
   if (!account) return;
+  const load = ++loads;
+  const [page, shares] = await Promise.all([
+    historyEnabled ? api(`/api/history?limit=${PAGE}` + (before ? "&before=" + encodeURIComponent(before) : "")) : null,
+    before ? null : api("/api/shares"),
+  ]);
+  const items = page ? await page.json() : [];
+  const shared = shares?.ok ? await shares.json() : null;
+  if (load !== loads) return; // loaded again meanwhile, perhaps for another account
+  if (page && !page.ok) { historyEl.hidden = false; historyEl.replaceChildren(historyTitle(), el("p", { className: "history-error", textContent: items.error })); return; }
+  const first = before ? saved.length : null;
+  saved = before ? [...saved, ...items] : items;
+  moreSaved = items.length === PAGE;
+  if (shared) links = new Map(shared.map((link) => [link.jobId, link]));
+  linksChanged();
+  if (first !== null) focusRow(first);
+}
+function clearHistory() {
+  loads++;
+  saved = []; moreSaved = false; links = new Map();
+  historyEl.hidden = true; historyEl.replaceChildren();
+}
+const historyTitle = () => el("h2", { textContent: "History", tabIndex: -1 });
+const historyRows = () => [...historyEl.querySelectorAll(".hist > li")];
+function focusRow(at) {
+  const rows = historyRows();
+  (rows[Math.min(at, rows.length - 1)]?.querySelector(".share") ?? historyEl.querySelector("h2")).focus();
+}
+function renderHistory() {
+  const at = historyRows().findIndex((row) => row.contains(document.activeElement));
+  const list = el("ul", { className: "hist" }, ...saved.map((item) => {
+    const facts = [new Date(item.createdAt).toLocaleString(), `${item.sourceLanguage ?? "?"} → ${item.targetLanguage}`];
+    if (item.video?.durationSec) facts.push(formatClock(item.video.durationSec));
+    return historyRow(item.id, item.video?.title ?? item.url ?? "Untitled", facts, true);
+  }));
+  // A link can be all that's left of a translation: the plan doesn't save them, or it has expired.
+  // Until everything is loaded, its translation may still be on a later page.
+  if (!moreSaved) {
+    const loaded = new Set(saved.map((item) => item.id));
+    for (const link of [...links.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+      if (!loaded.has(link.jobId)) list.append(historyRow(link.jobId, link.title ?? "Untitled", [link.targetLanguage], false));
+    }
+  }
+  const parts = [historyTitle()];
+  if (list.children.length || historyEnabled) {
+    if (!list.children.length) list.append(el("li", {}, el("span", { className: "sub", textContent: "Your translations will appear here." })));
+    const card = el("section", { className: "card" }, list);
+    if (moreSaved) card.append(button("Load more", () => loadHistory(saved.at(-1)?.createdAt), "more"));
+    parts.push(card);
+  }
   if (!historyEnabled) {
-    historyEl.replaceChildren(historyTitle(), el("section", { className: "card locked" },
+    parts.push(el("section", { className: "card locked" },
       el("p", { textContent: "Keep every translation and re-download its subtitles anytime. Included with paid plans." }),
       el("a", { href: "/plans", textContent: "See plans" })));
-    return;
   }
-  const r = await api("/api/history?limit=20" + (before ? "&before=" + encodeURIComponent(before) : ""));
-  if (!r.ok) { historyEl.replaceChildren(historyTitle(), el("p", { className: "history-error", textContent: (await r.json()).error })); return; }
-  const items = await r.json();
-  let list = historyEl.querySelector(".hist");
-  if (!before || !list) {
-    list = el("ul", { className: "hist" });
-    historyEl.replaceChildren(historyTitle(), el("section", { className: "card" }, list));
-  }
-  historyEl.querySelector(".more")?.remove();
-  if (!before && !items.length) list.append(el("li", {}, el("span", { className: "sub", textContent: "Your translations will appear here." })));
-  for (const it of items) {
-    const sub = `${new Date(it.createdAt).toLocaleString()} · ${it.sourceLanguage ?? "?"} → ${it.targetLanguage}` + (it.video?.durationSec ? ` · ${formatClock(it.video.durationSec)}` : "");
-    const title = it.video?.title ?? it.url ?? "Untitled";
-    const li = el("li", {},
-      el("div", { className: "meta" }, el("div", { className: "title", textContent: title, title }), el("div", { className: "sub", textContent: sub })),
-      button("Open", () => openHistory(it.id), "small primary"),
-      button("Delete", async () => {
-        const sure = await ask({ title: "Delete this translation?", body: [el("p", { textContent: `“${title}” will be removed from your history.` })], confirm: "Delete", cancel: "Keep it", danger: true });
-        if (!sure) return;
-        const d = await api("/api/history/" + it.id, { method: "DELETE" });
-        if (d.ok) li.remove();
-      }, "small danger"));
-    list.append(li);
-  }
-  if (items.length === 20) historyEl.querySelector("section").append(button("Load more", () => loadHistory(items.at(-1).createdAt), "more"));
+  historyEl.replaceChildren(...parts);
+  historyEl.hidden = false;
+  if (at >= 0) focusRow(at); // the row that was used is a new element now
 }
-async function openHistory(id) {
+function historyRow(id, title, facts, isSaved) {
+  const link = links.get(id);
+  const actions = [];
+  if (link) {
+    facts.push(`shared until ${new Date(link.expiresAt).toLocaleDateString()}`);
+    actions.push({ label: "Open shared page", href: link.path }, { label: "Stop sharing", run: () => stopSharing(link) });
+  }
+  if (isSaved) actions.push({ label: "Delete", danger: true, run: () => deleteSaved(id, title) });
+  const row = el("li", {},
+    el("div", { className: "meta" }, el("div", { className: "title", textContent: title, title }), el("div", { className: "sub", textContent: facts.join(" · ") })));
+  if (isSaved) row.append(button("Open", () => openHistory(id), "small primary"));
+  row.append(link ? copyLinkButton(link, "small share") : shareButton(() => getSaved(id), "small share"), createMenu(`More actions for “${title}”`, actions));
+  return row;
+}
+async function getSaved(id) {
   const r = await api("/api/history/" + id);
   const j = await r.json();
-  if (!r.ok) { notify("Couldn't open this translation", j.error); return; }
-  setStatus(j.video?.title ?? "Saved translation");
-  out.replaceChildren(renderResult(j));
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+async function openHistory(id) {
+  let item;
+  try { item = await getSaved(id); }
+  catch (err) { notify("Couldn't open this translation", errorText(err)); return; }
+  setStatus(item.video?.title ?? "Saved translation");
+  out.replaceChildren(renderResult(item));
   statusEl.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
+async function deleteSaved(id, title) {
+  const sure = await ask({
+    title: "Delete this translation?",
+    body: [el("p", { textContent: `“${title}” will be removed from your history.${links.has(id) ? " Its shared link will stop working too." : ""}` })],
+    confirm: "Delete", cancel: "Keep it", danger: true,
+  });
+  if (!sure) return;
+  const r = await api("/api/history/" + id, { method: "DELETE" });
+  if (!r.ok && r.status !== 404) { notify("Couldn't delete this translation", (await r.json()).error); return; }
+  saved = saved.filter((item) => item.id !== id);
+  links.delete(id);
+  linksChanged();
+}
+
+// ---- Sharing ----
+/** Show the current links everywhere: in the history, and on the results on this page. */
+function linksChanged() {
+  renderHistory();
+  dispatchEvent(new Event("linkschange"));
+}
+const shareUrl = (link) => location.origin + link.path;
+function copyLinkButton(link, className) {
+  const label = el("span", { role: "status", textContent: "Copy link" });
+  let reset;
+  return el("button", { type: "button", className, onclick: async () => {
+    clearTimeout(reset);
+    label.textContent = await navigator.clipboard.writeText(shareUrl(link)).then(() => "Copied", () => "Copy failed");
+    reset = setTimeout(() => (label.textContent = "Copy link"), 2000);
+  } }, label);
+}
+/** Creates a link to the result that getResult() gives, after asking. */
+function shareButton(getResult, className) {
+  let busy = false;
+  const share = button("Share", async () => {
+    if (busy) return;
+    const sure = await ask({
+      title: "Share this translation?",
+      body: [el("p", { textContent: "You get a link. Anyone who has it can watch the video with these subtitles, without signing in." }),
+        el("p", { textContent: "To make that work, we store the transcript and translation for 90 days, or until you stop sharing. You can do that in your history." })],
+      confirm: "Create link", cancel: "Not now",
+    });
+    if (!sure) return;
+    busy = true; share.textContent = "Sharing…";
+    try {
+      const { id, sourceLanguage, targetLanguage, segments, shareToken } = await getResult();
+      const r = await api(`/api/jobs/${id}/share`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceLanguage, targetLanguage, segments, shareToken }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      links.set(id, j.share);
+      linksChanged();
+    } catch (err) { notify("Couldn't create the link", errorText(err)); }
+    finally { busy = false; share.textContent = "Share"; }
+  }, className);
+  return share;
+}
+async function stopSharing(link) {
+  const r = await api("/api/shares/" + link.id, { method: "DELETE" });
+  if (!r.ok && r.status !== 404) { notify("Couldn't stop sharing", (await r.json()).error); return; }
+  links.delete(link.jobId);
+  linksChanged();
+}
+
+/** A result's Share button, and the panel that replaces it while there is a link. */
+function createSharing(result) {
+  const panel = el("div", { className: "share-panel", hidden: true });
+  const open = shareButton(() => result, "small");
+  let shown = null;
+  function update() {
+    const link = links.get(result.id) ?? null;
+    if (link?.id === shown?.id) return;
+    shown = link;
+    const active = document.activeElement;
+    const field = link && el("input", { readOnly: true, value: shareUrl(link), ariaLabel: "Link to share", onfocus: () => field.select() });
+    // Focus moves along with what replaces the control that was used.
+    const next = active === open ? field : panel.contains(active) ? open : null;
+    if (link) {
+      panel.replaceChildren(field, copyLinkButton(link, "primary"), button("Stop sharing", () => stopSharing(link), "danger"),
+        el("p", { className: "hint", textContent: `Works until ${new Date(link.expiresAt).toLocaleDateString()}. ` }, el("a", { href: link.path, target: "_blank", textContent: "Open the page" })));
+    }
+    panel.hidden = !link; open.hidden = Boolean(link);
+    next?.focus();
+  }
+  addEventListener("linkschange", update);
+  update();
+  return { open, panel };
+}
+
 const params = new URLSearchParams(location.search);
 if (params.get("checkout") === "success") {
   showNotice(`Thanks! ${params.has("pack") ? "Your minutes are being added" : "Your plan is being activated"}. It can take a few seconds to show up.`);
@@ -199,10 +343,10 @@ async function refresh() {
 }
 /** Clear everything that belongs to the previous account, then load the current one (if any). */
 function showAccount() {
-  controller?.abort();
+  controller?.abort(); clearPreview();
   historyEnabled = null; showAd(false);
-  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; historyEl.hidden = true;
-  historyEl.replaceChildren(); out.replaceChildren(); setStatus("");
+  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true;
+  clearHistory(); out.replaceChildren(); setStatus("");
   refresh();
 }
 function showNotice(text) { noticeEl.hidden = false; noticeEl.textContent = text; }
@@ -327,9 +471,70 @@ async function* readEvents(res, onData) {
 }
 
 let controller = null; // set while a job runs; one at a time
+// fetch reports a dropped connection as a bare TypeError ("network error").
+const errorText = (err) => (err instanceof TypeError ? "Lost the connection to the server (" + err.message + ")" : err.message);
+
+// ---- Preview: which video the link leads to, shown under the form before translating ----
+const previewEl = document.getElementById("preview"), checkButton = f.querySelector("button");
+let checking = null; // set while a link is checked
+function clearPreview() { checking?.abort(); previewEl.replaceChildren(); }
+
+async function checkLink() {
+  clearPreview();
+  const url = f.url.value, check = checking = new AbortController();
+  checkButton.disabled = true;
+  previewEl.append(el("p", { className: "status", textContent: "Checking the link…" }));
+  try {
+    const r = await api("/api/preview", {
+      method: "POST", signal: check.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    if (r.status === 401) { clearPreview(); refresh(); return; }
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    showPreview(url, j.video);
+  } catch (err) {
+    if (check.signal.aborted) return; // the link was edited, or another job started
+    const line = el("p", { className: "status", textContent: "Error: " + errorText(err) });
+    line.dataset.state = "error";
+    previewEl.replaceChildren(line);
+  }
+  finally { if (checking === check) checking = null; checkButton.disabled = Boolean(controller); }
+}
+
+const translateLabel = () => `Translate into ${f.lang.value}`;
+function showPreview(url, video) {
+  const facts = [video.uploader, video.platform, video.durationSec ? formatClock(video.durationSec) : null].filter(Boolean).join(" · ");
+  const text = el("div", { className: "meta" }, el("p", { className: "title", dir: "auto", textContent: video.title ?? "Untitled video" }));
+  if (facts) text.append(el("p", { className: "sub", textContent: facts }));
+  if (video.caption) text.append(el("p", { className: "sub caption-text", dir: "auto", textContent: video.caption }));
+  const go = button(translateLabel(), () => {
+    out.replaceChildren();
+    startJob("/api/jobs", { url, targetLanguage: f.lang.value }, { into: out });
+  }, "primary");
+  const card = el("section", { className: "card preview", ariaLabel: "Video to translate" }, text, go);
+  if (video.thumbnail) {
+    // Some sites don't let other pages show their pictures; the text is enough then.
+    const img = el("img", { alt: "", referrerPolicy: "no-referrer", onerror: () => img.remove() });
+    img.src = video.thumbnail;
+    card.prepend(img);
+  }
+  previewEl.replaceChildren(card);
+  // So Enter goes on to translate, unless the user has moved to another control meanwhile.
+  if ([document.body, checkButton, f.url].includes(document.activeElement)) go.focus();
+}
+f.onsubmit = (e) => { e.preventDefault(); if (!controller) checkLink(); };
+f.url.addEventListener("input", clearPreview); // it showed another link's video
+f.lang.addEventListener("change", () => {
+  const go = previewEl.querySelector("button");
+  if (go) go.textContent = translateLabel();
+});
+
 /** Run a job, showing its progress and then its result in `into`. */
 async function startJob(path, body, { into, stages }) {
-  f.querySelector("button").disabled = true;
+  clearPreview();
+  checkButton.disabled = true;
   controller = new AbortController();
   setStatus("Starting…");
   let tracker = null;
@@ -361,21 +566,14 @@ async function startJob(path, body, { into, stages }) {
     into.replaceChildren(renderResult(result));
     if (result.history?.saved) loadHistory();
   } catch (err) {
-    // fetch reports a dropped connection as a bare TypeError ("network error").
-    const message = err instanceof TypeError ? "Lost the connection to the server (" + err.message + ")" : err.message;
+    const message = errorText(err);
     tracker?.fail(message);
     if (err.name !== "AbortError") setStatus("Error: " + message, "error");
     // Out of minutes, or the video is too long for the plan.
     if (/upgrade|minute pack/i.test(message)) statusEl.append(" ", el("a", { href: "/plans", textContent: "See plans" }));
   }
-  finally { f.querySelector("button").disabled = false; controller = null; }
+  finally { checkButton.disabled = false; controller = null; }
 }
-f.onsubmit = (e) => {
-  e.preventDefault();
-  if (controller) return;
-  out.replaceChildren();
-  startJob("/api/jobs", { url: f.url.value, targetLanguage: f.lang.value }, { into: out });
-};
 // Leaving the page cancels the job server-side, and its minutes are refunded.
 addEventListener("beforeunload", (e) => { if (controller) e.preventDefault(); });
 
@@ -392,39 +590,33 @@ function download(result, format, track) {
 }
 
 function renderResult(result) {
-  const picker = el("fieldset", { className: "segmented" }, el("legend", { className: "visually-hidden", textContent: "Which text to show and download" }));
-  for (const [value, label] of [["translation", `Translation (${result.targetLanguage})`], ["original", `Original${result.sourceLanguage ? " (" + result.sourceLanguage + ")" : ""}`], ["bilingual", "Both"]]) {
-    picker.append(el("label", {}, el("input", { type: "radio", name: "track", value, checked: value === "translation" }), label));
-  }
-  const track = () => picker.querySelector(":checked").value;
+  const transcript = createTranscript(result);
+  const { picker, list, track } = transcript;
   const downloads = el("div", { className: "downloads" }, el("span", { className: "hint", textContent: "Download" }));
   for (const format of ["srt", "vtt", "txt"]) downloads.append(button("." + format, () => download(result, format, track()), "small mono"));
   const copy = button("Copy", async () => { await navigator.clipboard.writeText(FORMATS.txt.render(result.segments, track())); copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500); }, "small primary");
   downloads.append(copy);
 
-  const list = el("ul", { className: "lines", tabIndex: 0, ariaLabel: "Transcript" });
-  const draw = () => {
-    const shown = track();
-    list.replaceChildren();
-    const textOf = (s) => (shown === "original" ? s.text : s.translation);
-    // Two people talking at once (or in quick exchange) share a row, each line dashed.
-    for (const { start, items } of groupDialog(result.segments, textOf)) {
-      const body = el("div");
-      for (const s of items) {
-        body.append(el("div", { textContent: (items.length > 1 ? "- " : "") + textOf(s) }));
-        if (shown === "bilingual" && s.text !== s.translation) body.append(el("div", { className: "orig", textContent: s.text }));
-      }
-      list.append(el("li", {}, el("time", { textContent: formatClock(start), dateTime: start + "s" }), body));
-    }
-  };
+  const sharing = createSharing(result);
+  const embed = embedOf(result.video?.webpageUrl ?? result.url);
+  if (embed) {
+    // The player loads only when asked for, as its site can then see the visit.
+    const watch = button("Watch", () => {
+      const player = createWatch(embed, transcript, result.video?.title);
+      list.before(player.element);
+      player.start();
+      watch.remove();
+    }, "small");
+    downloads.append(watch);
+  }
+  downloads.append(sharing.open);
   const savedUntil = result.history?.saved ? result.history.expiresAt : result.expiresAt;
   const note = el("p", { className: "note", textContent: savedUntil
     ? `Saved in your history until ${new Date(savedUntil).toLocaleDateString()}.`
     : result.history?.saved === false
       ? "This one couldn't be saved to your history. Download or copy it before leaving this page."
       : "Your plan doesn't save translations. Download or copy them before leaving this page." });
-  const section = el("section", { className: "card result" }, el("div", { className: "toolbar" }, picker, downloads), list, translateAgain(result, () => section), note);
-  picker.onchange = draw; draw();
+  const section = el("section", { className: "card result" }, el("div", { className: "toolbar" }, picker, downloads), sharing.panel, list, translateAgain(result, () => section), note);
   return section;
 }
 

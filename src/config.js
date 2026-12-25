@@ -11,6 +11,8 @@ function parseJson(value, name) {
   }
 }
 
+const GROQ_URL = "https://api.groq.com/openai/v1";
+
 /**
  * API keys and endpoints for each provider. Which model each task uses is chosen
  * in the admin dashboard (see models.js); the keys stay here, out of the database.
@@ -21,11 +23,13 @@ function providerSettings(env) {
     claude: { apiKey: env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN },
     // Google's OpenAI-compatible endpoint. Transcription uses the native API on the same host.
     gemini: { apiKey: env.GEMINI_API_KEY, baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/" },
+    // Groq's language models, for translation. Its Whisper models are under `whisper`.
+    groq: { apiKey: env.GROQ_API_KEY, baseURL: GROQ_URL },
     // Any OpenAI-compatible /audio/transcriptions endpoint: Groq's hosted Whisper by
     // default, or OpenAI, or the self-hosted server in compose.whisper.yaml.
     whisper: {
       apiKey: env.TRANSCRIBE_API_KEY ?? env.GROQ_API_KEY,
-      baseURL: env.TRANSCRIBE_BASE_URL || "https://api.groq.com/openai/v1",
+      baseURL: env.TRANSCRIBE_BASE_URL || GROQ_URL,
       // Extra form fields some servers need, as JSON. The self-hosted speaches
       // server needs {"without_timestamps":"false"} to return segment timestamps.
       extraFields: parseJson(env.TRANSCRIBE_EXTRA_FIELDS, "TRANSCRIBE_EXTRA_FIELDS"),
@@ -158,7 +162,7 @@ export const config = {
 
   audioCleanup: audioCleanupSetting(process.env),
 
-  // API keys and endpoints: { claude, gemini, whisper }
+  // API keys and endpoints: { claude, gemini, groq, whisper }
   providers,
 
   // Models used until the dashboard chooses one, and the .env settings they came from
@@ -180,6 +184,9 @@ export const config = {
 
   // Makes the daily visitor codes in analytics.js. From the service-role key, so every server makes the same ones.
   visitorKey: crypto.createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY || crypto.randomBytes(32)).update("visitors").digest(),
+
+  // Signs results so that only unchanged ones can be shared (share.js). The same on every server, like visitorKey.
+  shareKey: crypto.createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY || crypto.randomBytes(32)).update("shares").digest(),
 
   // The admin dashboard: { path, username, ... } or null when it's off
   admin: adminSettings(process.env),

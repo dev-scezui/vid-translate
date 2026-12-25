@@ -31,11 +31,24 @@ function baseArgs() {
   return args;
 }
 
+// What was looked up lately, so a job doesn't ask the site again for the video the user just confirmed.
+const RECENT_MS = 10 * 60 * 1000;
+const recent = new Map(); // url -> { info, until }
+
 /**
- * Fetch metadata without downloading (title, duration, platform, description).
+ * Fetch metadata without downloading (title, duration, platform, description, thumbnail),
+ * or reuse it if this server looked the link up in the last 10 minutes.
  * `mediaUrl` is set when the video must be downloaded from there instead of `url`.
  */
 export async function getVideoInfo(url, signal) {
+  for (const [key, { until }] of recent) if (until <= Date.now()) recent.delete(key);
+  if (recent.has(url)) return recent.get(url).info;
+  const info = await fetchVideoInfo(url, signal);
+  recent.set(url, { info, until: Date.now() + RECENT_MS });
+  return info;
+}
+
+async function fetchVideoInfo(url, signal) {
   const threadsCode = threadsPostCode(url);
   if (threadsCode) return getThreadsVideo(threadsCode, signal);
   const out = await run(config.ytDlpPath, [...baseArgs(), "--dump-single-json", url], { timeoutMs: 2 * 60 * 1000, signal });
@@ -48,6 +61,7 @@ export async function getVideoInfo(url, signal) {
     durationSec: info.duration ?? null,
     webpageUrl: info.webpage_url ?? url,
     description: info.description ?? null,
+    thumbnail: info.thumbnail ?? null,
   };
 }
 

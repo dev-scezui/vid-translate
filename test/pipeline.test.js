@@ -125,7 +125,7 @@ test("pack minutes allow videos over the plan's length limit, up to an hour", as
 
 test("a failure is explained to the user, and its cause is only stored", async () => {
   minutesLeft = 15;
-  videoInfo = { title: "V", uploader: "Ana", durationSec: 30, description: null, mediaUrl: "https://cdn.example/v.mp4" };
+  videoInfo = { title: "V", uploader: "Ana", durationSec: 30, description: null, thumbnail: "https://cdn.example/v.jpg", mediaUrl: "https://cdn.example/v.mp4" };
   // downloadMedia fails with "downloadMedia should not run", standing in for a tool's own error.
   const { result } = await createJob({ id: "user" }, { url: "https://example.com/v", targetLanguage: "French", sourceLanguage: null });
   await assert.rejects(result, { message: "Couldn't download this video. Try again in a few minutes." });

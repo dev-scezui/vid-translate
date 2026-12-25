@@ -16,6 +16,8 @@ import { requireAdmin, requireUser } from "./auth.js";
 import { adminRouter } from "./admin.js";
 import { analyticsRouter } from "./analytics.js";
 import { billingRouter } from "./billing.js";
+import { previewRouter } from "./preview.js";
+import { shareRouter, withShareToken } from "./share.js";
 import { runHealthChecks } from "./health.js";
 import { activeModels, hasKey, SOURCES, TASKS } from "./models.js";
 
@@ -24,21 +26,26 @@ const app = express();
 app.set("trust proxy", config.trustProxy);
 // Billing first: the Stripe webhook must see the raw, unparsed body.
 app.use(billingRouter);
-// A re-translation sends a whole transcript, so that route reads its own body,
-// with a larger limit, once the user is signed in.
-const RETRANSLATE_PATH = /^\/api\/jobs\/[^/]+\/retranslate$/;
+// Re-translating and sharing send a whole transcript, so those routes read their
+// own body, with a larger limit, once the user is signed in.
+const TRANSCRIPT_PATH = /^\/api\/jobs\/[^/]+\/(retranslate|share)$/;
 const json = express.json({ limit: "16kb" });
-app.use((req, res, next) => (RETRANSLATE_PATH.test(req.path) ? next() : json(req, res, next)));
+app.use((req, res, next) => (TRANSCRIPT_PATH.test(req.path) ? next() : json(req, res, next)));
 // The admin dashboard at ADMIN_PATH, and /api/admin/models. Before the static
 // files, so a file in public/ can't take the dashboard's place.
 app.use(adminRouter);
 // Counting page views (POST /api/visit), and /api/admin/analytics.
 app.use(analyticsRouter);
+// Checking which video a link leads to (POST /api/preview).
+app.use(previewRouter);
+// Links to watch a video with its subtitles (/w/<id>), and /api/shares.
+app.use(shareRouter);
 const here = path.dirname(fileURLToPath(import.meta.url));
 // `extensions` serves public/privacy.html at /privacy, and so on.
 app.use(express.static(path.join(here, "..", "public"), { extensions: ["html"] }));
 // The browser builds subtitle files with the same code the server uses.
 app.get("/lib/subtitles.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "subtitles.js")));
+app.get("/lib/embed.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "embed.js")));
 // Sign-in library for the page, served from the installed package rather than a CDN.
 const supabaseJs = path.join(here, "..", "node_modules", "@supabase", "supabase-js", "dist", "umd", "supabase.js");
 app.get("/lib/supabase.js", (_req, res) => res.sendFile(supabaseJs));
@@ -76,7 +83,7 @@ function fileName(result, ext, track) {
  *
  * Results are not stored, so they come back on this request:
  *  - Accept: text/event-stream -> Server-Sent Events: `job`, `status` and `progress`, then `result` or `error`
- *  - otherwise waits and returns JSON { id, video, sourceLanguage, targetLanguage, segments }
+ *  - otherwise waits and returns JSON { id, video, sourceLanguage, targetLanguage, segments, shareToken }
  *  - ?format=srt|vtt|txt -> waits and returns that subtitle file as a download
  *    (&track=translation|original|bilingual, default translation)
  * Uses the video's length from the user's minutes; it is refunded if the
@@ -164,7 +171,7 @@ async function sendJob(req, res, { format, track, sse }, input) {
     // Keeps proxies from timing out, and tells the page the server is still there.
     const ping = setInterval(() => !res.writableEnded && res.write(": ping\n\n"), 5_000);
     try {
-      send("result", await result);
+      send("result", withShareToken(await result));
     } catch (err) {
       send("error", { error: err.message });
     } finally {
@@ -188,7 +195,7 @@ async function sendJob(req, res, { format, track, sse }, input) {
     res.attachment(fileName(out, f.ext, track)).type(`${f.mime}; charset=utf-8`);
     return res.send(f.render(out.segments, track));
   }
-  res.json({ ...out, usage: await getUsage(req.user.id) });
+  res.json({ ...withShareToken(out), usage: await getUsage(req.user.id) });
 }
 
 app.get("/api/jobs", requireUser, async (req, res) => {
@@ -237,7 +244,7 @@ app.get("/api/history/:id", requireUser, requireHistory, async (req, res) => {
     res.attachment(fileName(item, f.ext, track)).type(`${f.mime}; charset=utf-8`);
     return res.send(f.render(item.segments, track));
   }
-  res.json(item);
+  res.json(withShareToken(item));
 });
 
 /** Deleting is allowed on any plan, so downgraded users can still remove what was saved. */

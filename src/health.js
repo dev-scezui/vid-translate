@@ -11,6 +11,7 @@ import { activeModels, KEY_SETTINGS, pickModels, SOURCES, TASKS } from "./models
 import { transcribe } from "./services/transcribe.js";
 import * as claude from "./services/translators/claude.js";
 import * as gemini from "./services/translators/gemini.js";
+import * as groq from "./services/translators/groq.js";
 
 /*
  * Checks whether each service the app depends on actually works, with the
@@ -24,7 +25,7 @@ import * as gemini from "./services/translators/gemini.js";
 
 const TIMEOUT_MS = 15_000;
 const LIVE_TIMEOUT_MS = 60_000;
-const TABLES = ["plans", "packs", "pack_purchases", "users", "jobs", "job_results", "models", "page_views"];
+const TABLES = ["plans", "packs", "pack_purchases", "users", "jobs", "job_results", "models", "page_views", "shared_links"];
 
 const ok = (detail) => ({ status: "ok", detail });
 const warn = (detail) => ({ status: "warn", detail });
@@ -133,7 +134,7 @@ async function checkStripe() {
 
 async function liveTranslation(translator) {
   const { provider, model } = translator;
-  const { translateChunk } = provider === "gemini" ? gemini : claude;
+  const { translateChunk } = { claude, gemini, groq }[provider];
   const signal = AbortSignal.timeout(LIVE_TIMEOUT_MS);
   const out = await translateChunk([{ id: 0, text: "Hola a todos." }], [], {
     translator,
@@ -205,6 +206,7 @@ export async function runHealthChecks({ live = false } = {}) {
     [`Transcription (${transcriber.model})`, () => modelCheck(transcriber)],
     ["Claude", () => checkTranslator("claude", translator)],
     ["Gemini", () => checkTranslator("gemini", translator)],
+    ["Groq", () => checkTranslator("groq", translator)],
     ["Stripe", checkStripe],
     ...(live
       ? [

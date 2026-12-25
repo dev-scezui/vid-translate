@@ -213,15 +213,64 @@ export async function getHistoryItem(userId, jobId) {
   return row && historyItem(row, true);
 }
 
-/** Delete one saved result, or all of the user's when jobId is omitted. Returns how many were deleted. */
+/** Delete one saved result and its shared link, or all of the user's when jobId is omitted. Returns how many results were deleted. */
 export async function deleteHistory(userId, jobId) {
-  let query = supabase.from("job_results").delete().eq("user_id", userId);
-  if (jobId) query = query.eq("job_id", jobId);
-  const rows = await q(query.select("job_id"));
-  return rows.length;
+  const deleteFrom = (table) => {
+    const query = supabase.from(table).delete().eq("user_id", userId);
+    return q((jobId ? query.eq("job_id", jobId) : query).select("job_id"));
+  };
+  await deleteFrom("shared_links"); // first, so a failure can't leave a link to something that looks deleted
+  return (await deleteFrom("job_results")).length;
 }
 
 export const purgeExpiredHistory = () => q(supabase.rpc("purge_expired_history"));
+
+// ---- Shared links -----------------------------------------------------------
+
+const SHARE_COLUMNS = "id, job_id, source_language, target_language, created_at, expires_at, jobs(video, input)";
+
+const shareItem = (row) => ({ ...historyItem(row, Boolean(row.segments)), id: row.id, jobId: row.job_id });
+
+/** Share a result, or return the link it already has (one per job). */
+export async function addShare({ id, jobId, userId, sourceLanguage, targetLanguage, segments, expiresAt }) {
+  const links = () => supabase.from("shared_links");
+  await q(links().delete().eq("job_id", jobId).lt("expires_at", new Date().toISOString()));
+  const row = {
+    id, job_id: jobId, user_id: userId, source_language: sourceLanguage, target_language: targetLanguage, segments, expires_at: expiresAt,
+  };
+  try {
+    return shareItem(await q(links().insert(row).select(SHARE_COLUMNS).single()));
+  } catch (err) {
+    if (err.code !== "23505") throw err; // unique: this job is already shared
+    return shareItem(await q(links().select(SHARE_COLUMNS).eq("job_id", jobId).single()));
+  }
+}
+
+/** Newest first, without segments. */
+export const listShares = async (userId) =>
+  (await q(
+    supabase.from("shared_links").select(SHARE_COLUMNS).eq("user_id", userId)
+      .gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(100),
+  )).map(shareItem);
+
+/** Anyone's link, for its public page; null once it has expired. */
+export async function getShare(id) {
+  const row = await q(
+    supabase.from("shared_links").select(`${SHARE_COLUMNS}, segments`).eq("id", id)
+      .gt("expires_at", new Date().toISOString()).maybeSingle(),
+  );
+  return row && shareItem(row);
+}
+
+/** Delete a link: the user's own, or anyone's when userId is omitted (admin). Returns whether there was one. */
+export async function deleteShare(id, userId) {
+  let query = supabase.from("shared_links").delete().eq("id", id);
+  if (userId) query = query.eq("user_id", userId);
+  return (await q(query.select("id"))).length > 0;
+}
+
+export const purgeExpiredShares = () =>
+  q(supabase.from("shared_links").delete().lt("expires_at", new Date().toISOString()));
 
 // ---- Analytics (admin dashboard) ---------------------------------------------
 

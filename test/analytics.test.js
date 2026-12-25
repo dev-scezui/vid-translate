@@ -79,7 +79,8 @@ test("the source is the campaign, else the linking site; coming back from sign-i
   assert.deepEqual(source({ referrer: "accounts.google.com" }), [false, null]);
   assert.deepEqual(source({ referrer: "checkout.stripe.com" }), [false, null]);
   assert.deepEqual(source({ referrer: "not a host!" }), [true, null]);
-  for (const path of ["/made-up", "/index.html", undefined, 5]) assert.equal(readVisit({ path }), null);
+  assert.equal(readVisit({ path: "/w/abcdefghijklmnop" }).path, "/w"); // which shared link it was isn't kept
+  for (const path of ["/made-up", "/index.html", "/w/x", undefined, 5]) assert.equal(readVisit({ path }), null);
   assert.equal(readVisit(undefined), null);
 });
 

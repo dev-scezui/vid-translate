@@ -21,9 +21,9 @@ import { chargeMinutes, failStaleJobs, purgeExpiredHistory, reserveJob, saveResu
  * and its minutes are refunded (status 'error').
  */
 const MAX_CONCURRENT = Number(process.env.MAX_CONCURRENT_JOBS ?? 2);
-const queue = [];
 // The least a job takes from the user's minutes, so very short videos (or ones a site reports as 0 seconds) aren't unlimited.
 const MIN_CHARGE_SEC = 10;
+const queue = [];
 let active = 0;
 
 setInterval(() => {
@@ -105,8 +105,9 @@ async function runJob(job) {
       await step("translating", { video });
     } else {
       await step("fetching_info");
-      // The description only helps the translator, and mediaUrl the download; they aren't stored with the job.
-      ({ description, mediaUrl, ...video } = await getVideoInfo(url, signal));
+      // The description only helps the translator, mediaUrl the download and the thumbnail the preview; they aren't stored with the job.
+      const { thumbnail: _, ...info } = await getVideoInfo(url, signal);
+      ({ description, mediaUrl, ...video } = info);
       if (video.durationSec != null) await claimLength(job, video.durationSec);
 
       await step("downloading", { video });

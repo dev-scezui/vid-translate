@@ -6,6 +6,7 @@ const post = (code, extra = {}) => ({ code, user: { username: `user-${code}` }, 
 const video = (name) => ({
   video_versions: [{ type: 101, url: `https://cdn.example/${name}.mp4` }],
   video_dash_manifest: '<MPD mediaPresentationDuration="PT1M27.5S">',
+  image_versions2: { candidates: [{ url: `https://cdn.example/${name}.jpg` }, { url: `https://cdn.example/${name}-small.jpg` }] },
 });
 const page = (...data) => data.map((d) => `<script type="application/json" data-sjs>${JSON.stringify({ require: [d] })}</script>`).join("\n");
 
@@ -26,6 +27,7 @@ test("reads a post's own video, not the ones from related posts", () => {
     durationSec: 87.5,
     webpageUrl: "https://www.threads.com/t/A",
     description: "Caption A",
+    thumbnail: "https://cdn.example/a.jpg",
     mediaUrl: "https://cdn.example/a.mp4",
   });
 });
@@ -34,6 +36,7 @@ test("takes the video from a carousel", () => {
   const html = page({ media: post("A", { carousel_media: [{ video_versions: null }, video("second")] }) });
   const info = readThreadsPage(html, "A");
   assert.equal(info.mediaUrl, "https://cdn.example/second.mp4");
+  assert.equal(info.thumbnail, "https://cdn.example/second.jpg");
   assert.equal(info.uploader, "user-A");
 });
 

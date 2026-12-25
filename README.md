@@ -5,11 +5,11 @@ An Express API that takes a public video link (TikTok, YouTube, Instagram, Faceb
 1. **Downloads** the media with `yt-dlp` (it grabs an audio-only stream when the site has one)
 2. **Extracts the audio** with `ffmpeg` (mono, 16 kHz, 32 kbps MP3, about 14 MB per hour), cutting low rumble and boosting quiet speech (see `AUDIO_CLEANUP` under [Configuration](#configuration))
 3. **Transcribes** it with Whisper, with timestamps. It uses Groq's hosted Whisper by default, or your own self-hosted Whisper server (see [Docker](#docker)), or any OpenAI-compatible speech-to-text API. The text is cut into subtitle-sized lines at word timestamps (see [Subtitle timing](#subtitle-timing))
-4. **Translates** it line by line with Claude or Gemini (see [Translation provider](#translation-provider)), keeping each line's timing. The video's title, uploader and description go along as background, so names and terms come out right
-5. **Returns** the result as timestamped text or as downloadable subtitles (`.srt`, `.vtt`, `.txt`)
+4. **Translates** it line by line with Claude, Gemini or a model on Groq (see [Translation provider](#translation-provider)), keeping each line's timing. The video's title, uploader and description go along as background, so names and terms come out right
+5. **Returns** the result as timestamped text or as downloadable subtitles (`.srt`, `.vtt`, `.txt`), or as a [link](#shared-links) to watch the video with its subtitles
 
 **Privacy by plan:**
-- **Free:** transcripts and translations are never stored. The result goes back on the request that asked for it, and then it's gone.
+- **Free:** transcripts and translations are never stored, unless the user presses **Share** (see [Shared links](#shared-links)). The result goes back on the request that asked for it, and then it's gone.
 - **Pro and Business:** each finished translation is also saved to the user's **history** for a set number of days, so they can reopen it and re-download subtitles. Users can delete items at any time.
 
 The database also keeps job metadata (status, video title, duration) for usage limits.
@@ -137,10 +137,11 @@ Whisper writes a single stream of text, so when two people talk at once, their l
 
 ## Translation provider
 
-The app translates with Claude or Gemini. Each has its own request flow in `src/services/translators/`; the prompt, segment alignment and retry of missing lines are shared. Which model translates is chosen in the [admin dashboard](#admin-dashboard). The server prints the models at startup, and `GET /health` shows them.
+The app translates with Claude, Gemini or a model on Groq. Each has its own request flow in `src/services/translators/`; the prompt, segment alignment and retry of missing lines are shared. Which model translates is chosen in the [admin dashboard](#admin-dashboard). The server prints the models at startup, and `GET /health` shows them.
 
 - **Claude:** up to 4 requests in parallel per job.
 - **Gemini:** called through Google's [OpenAI-compatible endpoint](https://aistudio.google.com/docs/openai), up to 2 requests in parallel per job, with extra retries for rate limits (a used-up daily quota fails at once).
+- **Groq:** uses the same `GROQ_API_KEY` as transcription, up to 2 requests in parallel per job. Choose it in the dashboard: it's never the default, even when it's the only key set. The model must support [strict structured outputs](https://console.groq.com/docs/structured-outputs), such as `openai/gpt-oss-120b` or `qwen/qwen3.8-27b`. Groq can't stream those, so progress moves one part (up to 100 lines) at a time. Its free plan's limits per minute are low, so long videos may wait or fail there.
 - **Privacy:** on Gemini's free tier, Google uses the content to improve its products. Use a paid key if you promise users their transcripts aren't kept.
 - **Long videos** (more than 100 lines) are translated in parts of 100 lines at the same time. So that the parts agree, one request first reads the whole transcript and writes short notes that every part gets: the topic, how people address each other, the gender of speakers where the target language marks it, and how to translate names and recurring terms. Each part also sees the 5 lines before and after it. The notes add one request per long video, with the whole transcript as input; if it fails, the video is translated without them.
 
@@ -296,11 +297,19 @@ Lists the minute packs with their minutes and Stripe price.
 
 Returns `{ url }` for the Stripe Customer Portal.
 
-### `POST /api/jobs`
 ### `GET /api/billing/history`
 
 The signed-in user's own payments, for plans and minute packs, newest first: `{ payments, next }`. Each payment has its `title`, `amount` and `refunded` (in cents), `currency`, `createdAt` and `receiptUrl`. Pass `next` as `?after=` for the next page. The payments are read from Stripe each time and aren't stored; failed payments are left out. Users see them at `/billing`.
 
+### `POST /api/preview`
+
+`{ "url": "…" }` returns `{ video: { title, uploader, platform, durationSec, thumbnail, caption } }`, with `null` for anything the site doesn't say. The web UI shows this under the form after **Check video**, and the job starts from the **Translate** button next to it, in case the wrong link was pasted. Nothing is stored and no minutes are used. A link that can't be read returns `422` with the reason, and a user can check 3 links at once (`429` beyond that).
+
+The server keeps what it looked up in memory for 10 minutes, so the job that follows doesn't ask the site again. If another server gets the job, it looks the video up itself. API clients can skip this step.
+
+The browser loads the thumbnail straight from the video's site. If the site doesn't allow that, the preview shows only the text.
+
+### `POST /api/jobs`
 
 ```json
 { "url": "https://www.tiktok.com/@user/video/123", "targetLanguage": "English", "sourceLanguage": "es" }
@@ -332,6 +341,7 @@ curl -X POST 'localhost:3000/api/jobs?format=srt' \
   "segments": [
     { "start": 0, "end": 3.2, "text": "Hola a todos.", "translation": "Hi everyone." }
   ],
+  "shareToken": "…",
   "usage": { … }
 }
 ```
@@ -376,9 +386,27 @@ On plans with history (`plans.history_days`), a finished job is saved, and its r
 
 - `GET /api/history`: saved translations, newest first, without segments. Use `?limit=` (up to 100) and `?before=<createdAt of the last item>` to page through.
 - `GET /api/history/:id`: one item with its `segments`. Add `?format=srt|vtt|txt&track=…` to download it as a file.
-- `DELETE /api/history/:id`, or `DELETE /api/history` to delete everything. Deleting works on any plan, so users can remove their data after downgrading.
+- `DELETE /api/history/:id`, or `DELETE /api/history` to delete everything. Their shared links are deleted too. Deleting works on any plan, so users can remove their data after downgrading.
 
 Items expire after the plan's `history_days`, and every server deletes expired items every 10 minutes. If a user downgrades, their saved items are kept until they expire but locked. They come back if the user upgrades again. Change retention per plan in the `plans` table.
+
+### Shared links
+
+**Share** on a result creates a link such as `/w/Zk3…`, on any plan. Anyone who has it can watch the video with its subtitles, without signing in. **Watch** on a result does the same privately, without storing anything.
+
+- **YouTube, Vimeo, TikTok and Facebook:** the video plays in its own site's player, and the subtitles follow it below the player (YouTube's rules don't allow anything on top). Clicking a timestamp jumps there. **Full screen** takes the subtitles along, except in browsers that can't do that, such as Safari on iPhone. Facebook links must be to a video or reel, not a post.
+- **Instagram, Threads and X:** these embed the whole post and don't say how far its video is, so the subtitles run on a timer. The user plays the video, presses **Start subtitles**, and lines them up with **−0.5s**, **+0.5s** or by clicking the line they hear. Instagram shows some posts only as a preview that opens Instagram.
+- **Other sites:** the page shows the transcript and a link to the original. `src/lib/embed.js` recognizes the links, and `public/player.js` has the players.
+- **What is stored:** the transcript and translation, for 90 days (`SHARE_DAYS` in `src/share.js`) or until the user stops sharing. In **History** on the home page, a shared translation has a **Copy link** button, and its ⋮ menu has **Stop sharing**. On plans without history, the list shows only the shared ones. Deleting a translation ends its link too.
+- **What the page shows:** never who shared it. Personal tracking parts of the video's link are removed. Search engines are asked not to index it.
+- **Takedowns:** `DELETE /api/admin/shares/:id` removes anyone's link; the id is the last part of its address. Shared pages link to the takedown section of the terms, so fill in the contact email there.
+- **Analytics:** visits to shared pages are counted together as `/w`.
+
+The endpoints:
+
+- `POST /api/jobs/:id/share` with the result's `sourceLanguage`, `targetLanguage`, `segments` and `shareToken`, unchanged, returns `{ share: { id, jobId, path, title, targetLanguage, createdAt, expiresAt } }`. Sharing a result again returns the same link. `shareToken` is a signature that comes with every JSON result and history item, so nobody can publish text that the server didn't produce. It stops matching if `SUPABASE_SERVICE_ROLE_KEY` changes.
+- `GET /api/shares` lists the user's links.
+- `DELETE /api/shares/:id` stops sharing. The link stops working at once.
 
 ### `GET /api/jobs` and `GET /api/jobs/:id`
 
@@ -393,10 +421,11 @@ These need `Authorization: Bearer $ADMIN_TOKEN`, or a signed-in admin dashboard 
 
 - `GET /api/admin/users?email=...` looks up a user and their usage.
 - `POST /api/admin/users/:id/plan` with `{ "plan": "pro" }` changes a user's plan.
+- `DELETE /api/admin/shares/:id` takes down a [shared link](#shared-links).
 - `GET /api/admin/health` reports whether each service works (see [Health check](#health-check)). Returns `503` if any check fails.
 - `GET /api/admin/analytics?days=30` returns what the dashboard's Analytics view shows, for up to 180 days.
 - `GET /api/admin/models` lists the models, which one each task uses now and where that choice comes from (`inUse.<task>.source`: `dashboard`, `default` or `locked`), and which providers have a key.
-- `POST /api/admin/models` with `{ "task": "translation", "provider": "gemini", "model": "gemini-3.6-flash", "effort": "medium" }` adds a model. `task` is `translation` (providers `claude`, `gemini`) or `transcription` (`whisper`, `gemini`); `effort` is optional and only for translation.
+- `POST /api/admin/models` with `{ "task": "translation", "provider": "gemini", "model": "gemini-3.6-flash", "effort": "medium" }` adds a model. `task` is `translation` (providers `claude`, `gemini`, `groq`) or `transcription` (`whisper`, `gemini`); `effort` is optional and only for translation.
 - `POST /api/admin/models/:id/activate` makes new jobs use that model. `409` if its provider has no key, or for transcription while `TRANSCRIBE_MODEL` is set.
 - `PATCH /api/admin/models/:id` with `{ "effort": "low" }` (or `""` for the model's default) changes a translation model's effort.
 - `GET /api/admin/models/:id/check` asks the provider whether it accepts the key and offers the model. Nothing is billed.
@@ -411,7 +440,7 @@ npm run health              # read-only checks, nothing billed
 npm run health -- --live    # also sends one short translation and 1 second of audio
 ```
 
-It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, Google sign-in, which models are in use, the transcription model, Claude, Gemini and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
+It checks `yt-dlp`, `ffmpeg`, `ffprobe`, the Supabase tables, Google sign-in, which models are in use, the transcription model, Claude, Gemini, Groq and Stripe. Each one is reported as `ok`, `warn`, `fail` or `off` (not set up, and not needed), and the command exits with code 1 if anything failed. The default checks confirm that keys are accepted and models are listed; only `--live` (or `?live=1` on the endpoint) catches an exhausted quota or a rejected request.
 
 ### `GET /health`
 
@@ -427,8 +456,8 @@ See `.env.example`. The main settings:
 | `ADMIN_PATH` | `l0g1n--` | Where the dashboard is served. Pick your own |
 | `ADMIN_TOKEN` | (none) | Bearer token for the admin endpoints, for scripts |
 | `TRUST_PROXY` | `0` | How many reverse proxies are in front of the server, so it sees visitors' own IP addresses. Used to count visitors and to limit dashboard sign-ins |
-| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | (none) | Translation keys; at least one is required. Gemini's also enables speaker-labelled transcription |
-| `GROQ_API_KEY` | (none) | Key for Whisper transcription on Groq (the default) |
+| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | (none) | Translation keys; at least one is required, unless you choose a Groq model in the dashboard. Gemini's also enables speaker-labelled transcription |
+| `GROQ_API_KEY` | (none) | Key for Whisper transcription on Groq (the default), and for translating with a Groq model |
 | `TRANSCRIBE_BASE_URL` | `https://api.groq.com/openai/v1` | Where Whisper models run: any OpenAI-compatible speech-to-text API, for example `https://api.openai.com/v1`. A Whisper model must support `verbose_json` for line-level timestamps (Groq `whisper-large-v3*`, OpenAI `whisper-1`, faster-whisper models). OpenAI's `gpt-4o-*-transcribe` works, but gives one cue per 10-minute chunk |
 | `TRANSCRIBE_API_KEY` | `GROQ_API_KEY` | Key for a non-Groq Whisper provider |
 | `TRANSCRIBE_MODEL` | (none) | Fixes transcription to this Whisper model, whatever the dashboard says. Set by `compose.whisper.yaml` |
@@ -447,7 +476,7 @@ See `.env.example`. The main settings:
 ## Notes
 
 - **Threads** isn't supported by yt-dlp, so `src/services/threads.js` reads the post's public page itself. If the post has no video of its own, it takes the one from a post it attaches, quotes or reposts. If Threads changes its pages, this is the file to fix.
-- **Error messages** shown to users don't name the tools or models behind the site (`src/lib/publicMessages.js`). The full error is in the server log and under **Why translations failed** in the admin dashboard.
+- **Error messages** shown to users don't name the tools or models behind the site (`src/lib/publicMessages.js`). The full error is in the server log and under **Why translations failed** in the admin dashboard. Links that already fail in the web UI's check (`POST /api/preview`) never become jobs, so they aren't listed there.
 - **Only public videos.** Instagram and Facebook sometimes block anonymous downloads from server or datacenter IPs. If they fail, set `YT_DLP_COOKIES`.
 - **Long audio** is split into chunks, and timestamps are re-based across them: 10-minute chunks to stay under Whisper's 25 MB upload limit, or 25-minute chunks for Gemini's length limit.
 - **Video descriptions** go to the translation provider with the transcript (only the first 1,000 characters) and are never stored. The title, uploader and duration are kept with the job, as before.

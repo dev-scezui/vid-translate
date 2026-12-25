@@ -11,10 +11,15 @@ import { config } from "./config.js";
  */
 
 export const TASKS = ["translation", "transcription"];
-export const PROVIDERS = { translation: ["claude", "gemini"], transcription: ["whisper", "gemini"] };
+export const PROVIDERS = { translation: ["claude", "gemini", "groq"], transcription: ["whisper", "gemini"] };
 
 /** The .env setting each provider needs. */
-export const KEY_SETTINGS = { claude: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", whisper: "GROQ_API_KEY (or TRANSCRIBE_API_KEY)" };
+export const KEY_SETTINGS = {
+  claude: "ANTHROPIC_API_KEY",
+  gemini: "GEMINI_API_KEY",
+  groq: "GROQ_API_KEY",
+  whisper: "GROQ_API_KEY (or TRANSCRIBE_API_KEY)",
+};
 
 /** Where a task's model came from, for logs and health checks. */
 export const SOURCES = {
