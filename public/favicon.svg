@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The header's .brand-mark: two caption lines on a screen. favicon.ico is the same drawing in the light colors. -->
+  <style>
+    .screen { fill:#171a24 } .lines { fill:#ffe169 }
+    @media (prefers-color-scheme: dark) { .screen { fill:#ffe169 } .lines { fill:#171a24 } }
+  </style>
+  <rect class="screen" width="32" height="32" rx="7"/>
+  <path class="lines" d="M6 14h20v4H6zM10 20h12v4H10z"/>
+</svg>
