@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Billing · Video Translate</title>
+<script defer src="/visit.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Video Translate</a>
+    <nav class="nav" aria-label="Site">
+      <a href="/">Translate</a>
+      <a href="/plans">Plans</a>
+      <a href="/billing" aria-current="page">Billing</a>
+    </nav>
+    <button type="button" class="small" id="sign-out" hidden>Sign out</button>
+  </header>
+  <main>
+    <h1 class="page-title">Billing history</h1>
+    <div class="billing-head" id="head" hidden></div>
+    <section class="card" id="payments" aria-label="Payments" aria-live="polite"></section>
+  </main>
+  <footer class="foot">
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Service</a>
+  </footer>
+</div>
+<script src="/lib/supabase.js"></script>
+<script type="module">
+import { api, button, el, fmtMoney, goTo, startSession } from "/session.js";
+const headEl = document.getElementById("head"), paymentsEl = document.getElementById("payments");
+let account = null;
+const message = (text, className = "sub") => el("p", { className, textContent: text });
+
+function paymentRow(p) {
+  const refund = !p.refunded ? "" : p.refunded >= p.amount ? " · Refunded" : ` · ${fmtMoney(p.refunded, p.currency)} refunded`;
+  const date = new Date(p.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" });
+  const row = el("li", {},
+    el("div", { className: "meta" }, el("div", { className: "title", textContent: p.title }), el("div", { className: "sub", textContent: date + refund })),
+    el("span", { className: "amount", textContent: fmtMoney(p.amount, p.currency) }));
+  if (p.receiptUrl) row.append(el("a", { href: p.receiptUrl, target: "_blank", rel: "noopener", textContent: "Receipt", ariaLabel: `Receipt for ${p.title}, ${date} (opens in a new tab)` }));
+  return row;
+}
+
+/** Load the newest payments, or the page after `after`. */
+async function loadPayments(after) {
+  const owner = account;
+  const r = await api("/api/billing/history" + (after ? "?after=" + encodeURIComponent(after) : "")).catch(() => null);
+  const data = await r?.json().catch(() => null);
+  if (account !== owner) return; // signed out, or in as someone else, meanwhile
+  paymentsEl.querySelector(".history-error")?.remove();
+  if (!r?.ok || !data) {
+    const error = message(r?.status < 500 && data?.error || "Your payments couldn't be loaded. Try again shortly.", "history-error");
+    if (after) paymentsEl.append(error); else paymentsEl.replaceChildren(error);
+    return;
+  }
+  if (!after) paymentsEl.replaceChildren(el("ul", { className: "hist" }));
+  paymentsEl.querySelector(".more")?.remove();
+  paymentsEl.querySelector(".hist").append(...data.payments.map(paymentRow));
+  if (data.next) paymentsEl.append(button("Load more", () => loadPayments(data.next), "more"));
+  else if (!paymentsEl.querySelector("li")) paymentsEl.replaceChildren(message("You haven't paid for anything yet."));
+}
+
+/** Whose payments these are, and Stripe's portal for subscribers (change or cancel the plan, update the card). */
+async function loadHead() {
+  const owner = account;
+  headEl.replaceChildren(el("p", { textContent: owner.email }));
+  headEl.hidden = false;
+  const r = await api("/api/me").catch(() => null);
+  const me = r?.ok ? await r.json() : null;
+  if (account === owner && me?.usage?.subscription) headEl.append(button("Manage subscription", () => goTo("/api/billing/portal"), "small"));
+}
+
+paymentsEl.replaceChildren(message("Loading…"));
+startSession((current) => {
+  account = current;
+  headEl.hidden = true;
+  if (!account) { paymentsEl.replaceChildren(el("p", {}, el("a", { href: "/", textContent: "Sign in" }), " to see your payments.")); return; }
+  paymentsEl.replaceChildren(message("Loading…"));
+  loadPayments();
+  loadHead();
+}).catch((err) => paymentsEl.replaceChildren(message(`Sign-in is unavailable (${err.message}). Reload to try again.`, "history-error")));
+</script>
+</body>
+</html>

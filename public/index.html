@@ -12,208 +12,18 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
-<style>
-  /* ---- Tokens: ink and caption yellow ---------------------------------- */
-  :root {
-    color-scheme: light dark;
-    --bg:#f2f3f7; --surface:#fff; --sunken:#f6f7fa; --fg:#151821; --muted:#555c6e;
-    --line:#dcdfe8; --line-strong:#7b8294; --track:#e1e4ec;
-    --primary:#171a24; --on-primary:#ffe169; --highlight:#fff3b8;
-    --focus:#2748d8; --error:#b3261e; --on-error:#fff; --warn:#7d5100; --success:#1a6b3c;
-    --display:"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
-    --body:"Atkinson Hyperlegible Next", system-ui, sans-serif;
-    --mono:ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
-    --radius:14px; --radius-sm:9px;
-    --shadow:0 1px 2px rgb(21 24 33 / .06), 0 8px 24px -12px rgb(21 24 33 / .16);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg:#0e1015; --surface:#171a21; --sunken:#1e222b; --fg:#eceef5; --muted:#a3aabc;
-      --line:#2a2f3b; --line-strong:#6d758a; --track:#2c313d;
-      --primary:#ffe169; --on-primary:#171a24; --highlight:#3a3418;
-      --focus:#8fb0ff; --error:#ff9a90; --on-error:#2a0805; --warn:#ffc966; --success:#73d79c;
-      --shadow:none;
-    }
-  }
-
-  /* ---- Base ------------------------------------------------------------ */
-  *, *::before, *::after { box-sizing:border-box; }
-  [hidden] { display:none !important; }
-  html { accent-color:var(--primary); -webkit-text-size-adjust:100%; text-size-adjust:100%; }
-  body { margin:0; font:1rem/1.55 var(--body); color:var(--fg); background:var(--bg); }
-  .page { max-width:52rem; margin-inline:auto; padding:1.5rem 1.25rem 4rem; }
-  h1, h2, h3 { font-family:var(--display); line-height:1.15; text-wrap:balance; }
-  h2 { font-size:1.375rem; font-weight:600; margin:0 0 .75rem; }
-  p { text-wrap:pretty; }
-  a { color:inherit; text-underline-offset:.2em; }
-  :focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
-  ::selection { background:var(--primary); color:var(--on-primary); }
-  .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-
-  /* ---- Controls -------------------------------------------------------- */
-  input, select, button { font:inherit; color:var(--fg); border-radius:var(--radius-sm); }
-  input, select { width:100%; min-height:3rem; padding:.65rem .85rem; background:var(--surface); border:1px solid var(--line-strong); }
-  input::placeholder { color:var(--muted); }
-  input:user-invalid { border-color:var(--error); box-shadow:0 0 0 1px var(--error); }
-  button { min-height:2.75rem; padding:.5rem 1rem; font-weight:600; background:var(--surface); border:1px solid var(--line-strong); cursor:pointer; transition:background-color .15s, filter .15s, transform .1s; }
-  button:hover:not(:disabled) { background:var(--sunken); }
-  button:active:not(:disabled) { transform:translateY(1px); }
-  button:disabled { opacity:.55; cursor:default; }
-  button.primary { background:var(--primary); color:var(--on-primary); border-color:var(--primary); font-weight:700; }
-  button.primary:hover:not(:disabled) { background:var(--primary); filter:brightness(1.12); }
-  button.small { min-height:2.25rem; padding:.25rem .75rem; font-size:.875rem; }
-  button.danger { color:var(--error); }
-  button.danger.solid { background:var(--error); border-color:var(--error); color:var(--on-error); }
-  button.danger.solid:hover { background:var(--error); filter:brightness(1.1); }
-  .field { display:flex; flex-direction:column; gap:.3rem; min-width:0; }
-  .field label { font-size:.875rem; font-weight:600; }
-  .error { display:none; margin:0; color:var(--error); font-size:.875rem; }
-  form:has([data-error="url-error"]:user-invalid) #url-error { display:block; }
-
-  /* ---- Header ---------------------------------------------------------- */
-  .brand { display:flex; align-items:center; gap:.6rem; margin:0; font:800 1.05rem/1 var(--display); }
-  .brand-mark { display:grid; align-content:end; justify-items:center; gap:3px; width:2rem; height:1.5rem; padding-bottom:4px; border-radius:6px; background:var(--primary); }
-  .brand-mark::before, .brand-mark::after { content:""; height:3px; border-radius:2px; background:var(--on-primary); }
-  .brand-mark::before { width:1.35rem; }
-  .brand-mark::after { width:.85rem; }
-  .hero { padding-block:clamp(2.5rem, 8vw, 4.5rem) 2rem; }
-  .hero h1 { margin:0; font-size:clamp(2.25rem, 7.5vw, 4rem); font-weight:800; letter-spacing:-.025em; line-height:1.18; }
-  .caption { padding:0 .22em; border-radius:.14em; background:var(--primary); color:var(--on-primary); -webkit-box-decoration-break:clone; box-decoration-break:clone; }
-  .hero p { max-width:34rem; margin:1rem 0 0; color:var(--muted); font-size:1.125rem; }
-
-  /* ---- Layout blocks --------------------------------------------------- */
-  .card { margin:0; padding:1.25rem; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
-  .notice { margin:0 0 1rem; padding:.8rem 1rem; border:1px solid var(--line); border-inline-start:4px solid var(--primary); border-radius:var(--radius-sm); background:var(--highlight); }
-  .account { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .75rem; margin-bottom:.75rem; color:var(--muted); font-size:.9375rem; }
-  .account:empty { display:none; }
-  .account .chip { padding:.1rem .6rem; border-radius:99px; background:var(--primary); color:var(--on-primary); font-size:.8125rem; font-weight:700; }
-  .account .actions { display:flex; gap:.5rem; margin-inline-start:auto; }
-  .translate { display:grid; grid-template-columns:minmax(0, 1fr) 11rem auto; align-items:end; gap:.75rem; }
-  .translate .error { grid-column:1 / -1; }
-  .signin { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; }
-  .signin p { flex:1 1 18rem; margin:0; color:var(--muted); }
-  .status { margin:1.75rem 0 .75rem; font:600 1.25rem/1.3 var(--display); overflow-wrap:anywhere; }
-  .status:empty { margin:0; }
-  .status[data-state="error"] { padding:.8rem 1rem; border:1px solid var(--error); border-radius:var(--radius-sm); color:var(--error); font:600 1rem/1.5 var(--body); }
-  .block { margin-top:3rem; }
-
-  /* ---- Progress -------------------------------------------------------- */
-  .steps { list-style:none; margin:0; padding:0; }
-  .steps li { position:relative; padding:.45rem 0 .45rem 2rem; }
-  .steps li::before { content:""; position:absolute; z-index:1; left:0; top:.75rem; width:.875rem; height:.875rem; border:2px solid var(--line-strong); border-radius:50%; background:var(--surface); }
-  .steps li:not(:last-child)::after { content:""; position:absolute; left:calc(.4375rem - 1px); top:1.625rem; bottom:-.75rem; width:2px; background:var(--line); }
-  .steps .head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 .75rem; font-weight:600; }
-  .steps .time { color:var(--muted); font:400 .8125rem/1.9 var(--mono); font-variant-numeric:tabular-nums; }
-  .steps .detail { color:var(--muted); font-size:.875rem; overflow-wrap:anywhere; }
-  .steps .pending .head { color:var(--muted); font-weight:400; }
-  .steps .done::before { border-color:var(--success); background:var(--success); }
-  .steps .done:not(:last-child)::after { background:var(--success); }
-  .steps .active::before { border-color:var(--primary); background:var(--primary); box-shadow:0 0 0 4px var(--highlight); }
-  .steps .failed::before { border-color:var(--error); background:var(--error); }
-  .steps .failed .head, .steps .failed .detail { color:var(--error); }
-  .steps li:not(.active, .failed) progress { display:none; }
-  progress { appearance:none; display:block; width:100%; height:.5rem; margin-block:.4rem; overflow:clip; border:0 solid; border-radius:99px; background:var(--track); container-type:inline-size; }
-  progress::-webkit-progress-bar { background:transparent; }
-  progress::-webkit-progress-value { background:var(--fill, var(--primary)); border-radius:99px; transition:inline-size .3s; }
-  progress::-moz-progress-bar { background:var(--fill, var(--primary)); border-radius:99px; transition:inline-size .3s; }
-  /* Not grouped: one unknown pseudo-element would invalidate the whole rule. */
-  progress:indeterminate::-webkit-progress-value { animation:slide var(--slide-time, 1.5s) infinite linear; }
-  progress:indeterminate::-moz-progress-bar { animation:slide var(--slide-time, 1.5s) infinite linear; }
-  .steps .failed progress { --fill:var(--error); }
-  @keyframes slide {
-    from, to { inline-size:30%; margin-right:auto; }
-    from { translate:-100%; }
-    to { translate:100cqi; }
-  }
-  .warn { color:var(--warn); font-size:.875rem; overflow-wrap:anywhere; }
-
-  /* ---- Result ---------------------------------------------------------- */
-  #out { display:grid; gap:1rem; }
-  #out > :empty { display:none; } /* a slot whose job was refused before it started */
-  .result { padding:0; overflow:clip; }
-  .toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.75rem; padding:.875rem 1.25rem; border-bottom:1px solid var(--line); }
-  .segmented { display:flex; flex-wrap:wrap; gap:2px; margin:0; padding:3px; border:0; border-radius:calc(var(--radius-sm) + 3px); background:var(--track); }
-  .segmented label { position:relative; padding:.35rem .75rem; border-radius:var(--radius-sm); font-size:.875rem; font-weight:600; cursor:pointer; }
-  .segmented input { position:absolute; inset:0; width:100%; height:100%; min-height:0; margin:0; opacity:0; cursor:pointer; }
-  .segmented label:has(:checked) { background:var(--primary); color:var(--on-primary); }
-  .segmented label:has(:focus-visible) { outline:3px solid var(--focus); outline-offset:2px; }
-  .downloads { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
-  .downloads .hint { color:var(--muted); font-size:.875rem; margin-inline-end:.15rem; }
-  .downloads button.mono { font-family:var(--mono); font-weight:400; }
-  .lines { list-style:none; margin:0; padding:0; max-height:60dvh; overflow:auto; scrollbar-width:thin; }
-  .lines:focus-visible { outline-offset:-3px; }
-  .lines li { display:grid; grid-template-columns:4.25rem minmax(0, 1fr); gap:1rem; padding:.75rem 1.25rem; border-top:1px solid var(--line); font-size:1.0625rem; overflow-wrap:anywhere; }
-  .lines li:first-child { border-top:0; }
-  .lines li:hover { background:var(--sunken); }
-  .lines time { color:var(--muted); font:400 .8125rem/2.15 var(--mono); font-variant-numeric:tabular-nums; }
-  .lines .orig { color:var(--muted); font-size:.9375rem; margin-bottom:.15rem; }
-  .again { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem .75rem; padding:.875rem 1.25rem; border-top:1px solid var(--line); }
-  .again .field { flex:0 1 14rem; }
-  .again .hint { flex:1 1 12rem; margin:0; color:var(--muted); font-size:.875rem; }
-  .note { margin:0; padding:.75rem 1.25rem; border-top:1px solid var(--line); background:var(--sunken); color:var(--muted); font-size:.875rem; }
-
-  /* ---- History --------------------------------------------------------- */
-  .hist { list-style:none; margin:0; padding:0; }
-  .hist li { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:.75rem 0; border-top:1px solid var(--line); }
-  .hist li:first-child { border-top:0; padding-top:0; }
-  .hist li:last-child { padding-bottom:0; }
-  .hist .meta { flex:1 1 16rem; min-width:0; }
-  .hist .title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
-  .hist .sub { color:var(--muted); font-size:.875rem; }
-  .card > .more { width:100%; margin-top:1rem; }
-  .locked { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; }
-  .locked p { flex:1 1 18rem; margin:0; color:var(--muted); }
-  .history-error { color:var(--error); }
-
-  /* ---- Plans ----------------------------------------------------------- */
-  .plans-area:has(> .plans[hidden]) { display:none; }
-  .plans { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap:.875rem; }
-  .plan { display:flex; flex-direction:column; gap:.5rem; }
-  .plan.current { border-color:var(--primary); box-shadow:0 0 0 1px var(--primary); }
-  .plan h3 { margin:0; font-size:1.125rem; font-weight:600; }
-  .plan .price { font:800 1.3125rem/1.3 var(--display); font-variant-numeric:tabular-nums; }
-  .plan ul { list-style:none; margin:0 0 .5rem; padding:0; color:var(--muted); font-size:.9375rem; }
-  .plan li { padding:.3rem 0; border-top:1px solid var(--line); }
-  .plan button { margin-top:auto; }
-  .packs { margin-top:2rem; }
-  .packs > p { margin:0 0 .875rem; color:var(--muted); }
-
-  /* ---- Ad (plans with ads) and footer ---------------------------------- */
-  .ad { padding-top:.75rem; border-top:1px solid var(--line); }
-  .ad-label { margin:0 0 .5rem; color:var(--muted); font-size:.75rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
-  .ad ins { display:block; min-height:90px; }
-  .ad:has(ins[data-ad-status="unfilled"]) { display:none; } /* no ad to show */
-  .ad-preview { display:grid; place-items:center; min-height:250px; padding:1rem; border:2px dashed var(--line-strong); border-radius:var(--radius-sm); background:var(--sunken); color:var(--muted); font-size:.875rem; text-align:center; text-wrap:balance; }
-  .foot { display:flex; flex-wrap:wrap; gap:.5rem 1.25rem; margin-top:4rem; padding-top:1.25rem; border-top:1px solid var(--line); color:var(--muted); font-size:.875rem; }
-
-  /* ---- Dialog ---------------------------------------------------------- */
-  dialog { width:min(28rem, calc(100% - 2rem)); padding:1.5rem; color:var(--fg); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); }
-  dialog:modal { overscroll-behavior:contain; }
-  dialog::backdrop { background:rgb(8 9 13 / .6); overflow:hidden; overscroll-behavior:contain; }
-  dialog h1 { margin:0 0 .5rem; font-size:1.375rem; font-weight:600; }
-  dialog p { margin:0 0 .75rem; color:var(--muted); }
-  dialog .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; margin-top:1.25rem; }
-
-  /* ---- Motion and small screens ---------------------------------------- */
-  .card, dialog[open] { transition:opacity .25s ease, translate .25s ease; }
-  @starting-style {
-    .card, dialog[open] { opacity:0; translate:0 .5rem; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { transition:none !important; }
-    progress { --slide-time:10s; }
-  }
-  @media (max-width: 40rem) {
-    .translate { grid-template-columns:minmax(0, 1fr); }
-    .account .actions { margin-inline-start:0; }
-    .lines li { grid-template-columns:minmax(0, 1fr); gap:0; }
-  }
-</style>
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <div class="page">
-  <header>
+  <header class="top">
     <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Video Translate</p>
+    <nav class="nav" aria-label="Site">
+      <a href="/" aria-current="page">Translate</a>
+      <a href="/plans">Plans</a>
+      <a href="/billing">Billing</a>
+    </nav>
+    <button type="button" class="small" id="sign-out" hidden>Sign out</button>
   </header>
   <main>
     <div class="hero">
@@ -276,15 +86,6 @@
       <p class="ad-label">Advertisements</p>
     </aside>
     <div id="history" class="block" hidden></div>
-    <div class="plans-area block">
-      <h2>Plans</h2>
-      <div class="plans" id="plans" hidden></div>
-      <section id="packs" class="packs" hidden>
-        <h2>Minute packs</h2>
-        <p>Pay once, no subscription. Used after your plan's minutes run out, and they don't expire.</p>
-        <div class="plans"></div>
-      </section>
-    </div>
   </main>
   <footer class="foot">
     <a href="/privacy">Privacy Policy</a>
@@ -294,57 +95,17 @@
 <script src="/lib/supabase.js"></script>
 <script type="module">
 import { FORMATS, formatClock, groupDialog } from "/lib/subtitles.js";
+import { api, ask, button, el, notify, signInWithGoogle, signOut, startSession } from "/session.js";
 try { localStorage.removeItem("vt_api_key"); } catch {} // left over from API-key sign-in
-let sb = null; // the Supabase client, which keeps the Google session
 let account = null; // { id, email } while signed in
 const accountEl = document.getElementById("account"), signin = document.getElementById("signin");
-/** fetch() as the signed-in user. getSession() renews an expired token first. */
-async function api(path, options = {}) {
-  const { data } = await sb.auth.getSession();
-  const token = data.session?.access_token;
-  return fetch(path, { ...options, headers: { ...options.headers, ...(token && { Authorization: "Bearer " + token }) } });
-}
-const plansEl = document.getElementById("plans"), packsEl = document.getElementById("packs"), noticeEl = document.getElementById("notice");
-let currentUsage = null;
-function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
-function button(label, onclick, className = "") { return el("button", { type: "button", textContent: label, className, onclick }); }
-
-// ---- Dialogs ----
-let dialogCount = 0;
-/** A modal dialog. Resolves true if the confirm button was used. */
-function ask({ title, body = [], confirm = "OK", cancel, danger = false }) {
-  return new Promise((resolve) => {
-    const heading = el("h1", { id: "dialog-title-" + ++dialogCount, textContent: title });
-    const ok = el("button", { value: "ok", textContent: confirm, className: danger ? "danger solid" : "primary" });
-    const actions = el("form", { method: "dialog", className: "actions" });
-    // The safe choice gets focus first.
-    if (cancel) actions.append(el("button", { value: "cancel", textContent: cancel, autofocus: true }));
-    else ok.autofocus = true;
-    actions.append(ok);
-    const dialog = el("dialog", {}, heading, ...body, actions);
-    dialog.setAttribute("aria-labelledby", heading.id);
-    dialog.addEventListener("close", () => { dialog.remove(); resolve(dialog.returnValue === "ok"); });
-    document.body.append(dialog);
-    dialog.showModal();
-  });
-}
-const notify = (title, message) => ask({ title, body: [el("p", { textContent: message })] });
-async function goTo(endpoint, body) {
-  const r = await api(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-  const j = await r.json(); if (!r.ok) { notify("Billing didn't open", j.error); return; }
-  location.href = j.url;
-}
+const noticeEl = document.getElementById("notice");
 function showUsage(u) {
-  currentUsage = u;
   const sub = u.subscription;
-  let line = `${u.remaining}/${u.monthlyTranslations} translations and ${Math.floor(u.minutesRemaining)}/${u.monthlyMinutes} minutes left this month${u.packMinutes > 0 ? ` + ${Math.floor(u.packMinutes)} pack minutes` : ""} · videos up to ${Math.round(u.maxVideoSec / 60)} min`;
+  let line = `${Math.floor(u.minutesRemaining)}/${u.monthlyMinutes} minutes left this month${u.packMinutes > 0 ? ` + ${Math.floor(u.packMinutes)} pack minutes` : ""} · videos up to ${Math.round(u.maxVideoSec / 60)} min`;
   if (sub?.cancelAtPeriodEnd && sub.currentPeriodEnd) line += ` · ends ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`;
-  if (sub?.status === "past_due") line += " · payment failed, please update your card";
-  const actions = el("span", { className: "actions" });
-  if (sub) actions.append(button("Manage billing", () => goTo("/api/billing/portal"), "small"));
-  actions.append(button("Sign out", signOut, "small"));
-  accountEl.replaceChildren(el("span", { className: "chip", textContent: `${u.planName} plan` }), el("span", { textContent: `${account?.email} · ${line}` }), actions);
-  renderPlans();
+  accountEl.replaceChildren(el("span", { className: "chip", textContent: `${u.planName} plan` }), el("span", { textContent: `${account?.email} · ${line}` }));
+  if (sub?.status === "past_due") accountEl.append(el("a", { href: "/billing", textContent: "Payment failed: update your card" }));
   showAd(Boolean(u.showAds));
   if (historyEnabled !== Boolean(u.historyDays)) { historyEnabled = Boolean(u.historyDays); loadHistory(); }
 }
@@ -381,10 +142,9 @@ async function loadHistory(before) {
   historyEl.hidden = !account;
   if (!account) return;
   if (!historyEnabled) {
-    const upgrade = plans.find((p) => p.history_days && p.purchasable);
     historyEl.replaceChildren(historyTitle(), el("section", { className: "card locked" },
-      el("p", { textContent: "Keep every translation and re-download its subtitles anytime." + (upgrade ? ` Included with ${upgrade.name}.` : " Available on paid plans.") }),
-      ...(upgrade ? [button(`Upgrade to ${upgrade.name}`, () => goTo("/api/billing/checkout", { plan: upgrade.id }), "primary")] : [])));
+      el("p", { textContent: "Keep every translation and re-download its subtitles anytime. Included with paid plans." }),
+      el("a", { href: "/plans", textContent: "See plans" })));
     return;
   }
   const r = await api("/api/history?limit=20" + (before ? "&before=" + encodeURIComponent(before) : ""));
@@ -421,67 +181,25 @@ async function openHistory(id) {
   out.replaceChildren(renderResult(j));
   statusEl.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
-let plans = [], packs = [];
-function fmtPrice(p) {
-  if (!p) return "Free";
-  return new Intl.NumberFormat(undefined, { style: "currency", currency: p.currency }).format(p.amount / 100) + (p.interval ? " / " + p.interval : "");
-}
-function renderPlans() {
-  plansEl.replaceChildren(); plansEl.hidden = !account || !plans.length;
-  const subscribed = ["active", "trialing", "past_due"].includes(currentUsage?.subscription?.status);
-  for (const p of plans) {
-    const current = currentUsage?.plan === p.id;
-    const features = [`${p.monthly_minutes.toLocaleString()} minutes of video / month`, `Up to ${p.monthly_translations} translations / month`, `Videos up to ${Math.round(p.max_video_sec / 60)} min`, p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
-    if (ads) features.push(p.show_ads ? "Shows ads" : "No ads");
-    const card = el("section", { className: "card plan" + (current ? " current" : "") },
-      el("h3", { textContent: p.name }),
-      el("div", { className: "price", textContent: p.price ? fmtPrice(p.price) : p.paid ? "" : "Free" }),
-      el("ul", {}, ...features.map((textContent) => el("li", { textContent }))));
-    if (current) card.append(el("button", { type: "button", textContent: "Current plan", disabled: true }));
-    else if (p.purchasable) {
-      card.append(button(subscribed ? "Switch plan" : "Upgrade", () => subscribed ? goTo("/api/billing/portal") : goTo("/api/billing/checkout", { plan: p.id }), "primary"));
-    }
-    plansEl.append(card);
-  }
-  const onSale = packs.filter((p) => p.purchasable);
-  packsEl.hidden = !account || !onSale.length;
-  packsEl.querySelector(".plans").replaceChildren(...onSale.map((p) => {
-    const features = [`Videos up to ${Math.round(p.max_video_sec / 60)} min`, "Minutes don't expire"];
-    if (ads) features.push("No ads while you have pack minutes");
-    return el("section", { className: "card plan" },
-      el("h3", { textContent: p.name }),
-      el("div", { className: "price", textContent: p.price ? fmtPrice(p.price) : "" }),
-      el("ul", {}, ...features.map((textContent) => el("li", { textContent }))),
-      button("Buy minutes", () => goTo("/api/billing/checkout", { pack: p.id }), "primary"));
-  }));
-}
 const params = new URLSearchParams(location.search);
-if (params.get("checkout")) {
-  noticeEl.hidden = false;
-  noticeEl.textContent = params.get("checkout") === "success" ? `Thanks! ${params.has("pack") ? "Your minutes are being added" : "Your plan is being activated"}. It can take a few seconds to show up.` : "Checkout cancelled. You haven't been charged.";
+if (params.get("checkout") === "success") {
+  showNotice(`Thanks! ${params.has("pack") ? "Your minutes are being added" : "Your plan is being activated"}. It can take a few seconds to show up.`);
   history.replaceState(null, "", location.pathname);
-  if (params.get("checkout") === "success") setTimeout(refresh, 4000);
+  setTimeout(refresh, 4000);
 }
-fetch("/api/plans").then((r) => r.ok ? r.json() : []).then((p) => { plans = p; renderPlans(); if (historyEnabled === false) loadHistory(); }).catch(() => {});
-fetch("/api/packs").then((r) => r.ok ? r.json() : []).then((p) => { packs = p; renderPlans(); }).catch(() => {});
 async function refresh() {
   if (!account) return;
   const r = await api("/api/me");
   if (r.ok) { showUsage((await r.json()).usage); signin.hidden = true; f.hidden = false; return; }
   const { error } = await r.json().catch(() => ({ error: "The server didn't answer properly" }));
   if (r.status === 401) { notify("Please sign in again", error); await signOut(); return; }
-  accountEl.replaceChildren(el("span", { textContent: "Error: " + error }), el("span", { className: "actions" }, button("Sign out", signOut, "small")));
-}
-/** Forget this browser's session. Other devices stay signed in. */
-async function signOut() {
-  const { error } = await sb.auth.signOut({ scope: "local" });
-  if (error) notify("Couldn't sign out", error.message);
+  accountEl.replaceChildren(el("span", { textContent: "Error: " + error }));
 }
 /** Clear everything that belongs to the previous account, then load the current one (if any). */
 function showAccount() {
   controller?.abort();
-  currentUsage = null; historyEnabled = null; showAd(false);
-  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; plansEl.hidden = true; packsEl.hidden = true; historyEl.hidden = true;
+  historyEnabled = null; showAd(false);
+  accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true; historyEl.hidden = true;
   historyEl.replaceChildren(); out.replaceChildren(); setStatus("");
   refresh();
 }
@@ -489,28 +207,12 @@ function showNotice(text) { noticeEl.hidden = false; noticeEl.textContent = text
 async function startSignIn() {
   // Read before the client starts, which tidies the address bar.
   const failed = [location.search, location.hash.slice(1)].some((s) => new URLSearchParams(s).has("error"));
-  const r = await fetch("/api/config");
-  if (!r.ok) throw new Error("The server didn't send its sign-in settings");
-  const config = await r.json();
-  ads = config.ads ?? null;
-  sb = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { flowType: "pkce" } });
-  let shown; // the account id on screen; undefined until the first event
-  sb.auth.onAuthStateChange((_event, session) => {
-    account = session ? { id: session.user.id, email: session.user.email } : null;
-    // Also fires on token renewals and tab focus; only a change of account matters.
-    if ((account?.id ?? null) === shown) return;
-    shown = account?.id ?? null;
-    // Supabase calls can't be made from inside this callback, so continue after it.
-    setTimeout(showAccount);
+  document.getElementById("google").onclick = signInWithGoogle;
+  const error = await startSession((current, config) => {
+    account = current;
+    ads = config.ads ?? null;
+    showAccount();
   });
-  document.getElementById("google").onclick = async () => {
-    const { error } = await sb.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: location.origin + "/", queryParams: { prompt: "select_account" } },
-    });
-    if (error) notify("Sign-in didn't start", error.message);
-  };
-  const { error } = await sb.auth.initialize();
   if (failed || error) {
     showNotice("Google sign-in didn't finish. Please try again.");
     history.replaceState(null, "", location.pathname);
@@ -661,6 +363,8 @@ async function startJob(path, body, { into, stages }) {
     const message = err instanceof TypeError ? "Lost the connection to the server (" + err.message + ")" : err.message;
     tracker?.fail(message);
     if (err.name !== "AbortError") setStatus("Error: " + message, "error");
+    // Out of minutes, or the video is too long for the plan.
+    if (/upgrade|minute pack/i.test(message)) statusEl.append(" ", el("a", { href: "/plans", textContent: "See plans" }));
   }
   finally { f.querySelector("button").disabled = false; controller = null; }
 }
@@ -670,7 +374,7 @@ f.onsubmit = (e) => {
   out.replaceChildren();
   startJob("/api/jobs", { url: f.url.value, targetLanguage: f.lang.value }, { into: out });
 };
-// Leaving the page cancels the job server-side, and the translation is refunded.
+// Leaving the page cancels the job server-side, and its minutes are refunded.
 addEventListener("beforeunload", (e) => { if (controller) e.preventDefault(); });
 
 function download(result, format, track) {

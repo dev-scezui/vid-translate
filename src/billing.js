@@ -184,7 +184,7 @@ billingRouter.post("/api/billing/checkout", express.json(), requireStripe, requi
     subscription_data: { metadata: { user_id: user.id } },
     allow_promotion_codes: true,
     success_url: `${appUrl}/?checkout=success`,
-    cancel_url: `${appUrl}/?checkout=cancelled`,
+    cancel_url: `${appUrl}/plans?checkout=cancelled`,
   });
   res.json({ url: session.url });
 });
@@ -203,7 +203,7 @@ async function checkoutPack(req, res) {
     metadata: { user_id: user.id, pack_id: pack.id, minutes: String(pack.minutes) },
     allow_promotion_codes: true,
     success_url: `${appUrl}/?checkout=success&pack=1`,
-    cancel_url: `${appUrl}/?checkout=cancelled`,
+    cancel_url: `${appUrl}/plans?checkout=cancelled`,
   });
   res.json({ url: session.url });
 }
@@ -212,6 +212,49 @@ async function checkoutPack(req, res) {
 billingRouter.post("/api/billing/portal", requireStripe, requireUser, async (req, res) => {
   const user = await getBillingUser(req.user.id);
   if (!user.stripe_customer_id) return res.status(400).json({ error: "No billing account yet. Subscribe to a plan first." });
-  const session = await stripe.billingPortal.sessions.create({ customer: user.stripe_customer_id, return_url: appUrl });
+  const session = await stripe.billingPortal.sessions.create({ customer: user.stripe_customer_id, return_url: `${appUrl}/billing` });
   res.json({ url: session.url });
+});
+
+const HISTORY_PAGE = 20;
+
+/** What a payment was for. `packs` maps a payment to the metadata of the checkout that sold a pack. */
+function paymentTitle(charge, packs) {
+  const pack = packs.get(charge.payment_intent);
+  if (pack) return `${pack.minutes}-minute pack`;
+  return /^subscription/i.test(charge.description ?? "") ? "Subscription" : charge.description || "Payment";
+}
+
+/**
+ * GET /api/billing/history?after=<next> -> { payments, next }: the user's own payments, newest
+ * first, read from Stripe. `next` fetches the following page; null on the last one.
+ */
+billingRouter.get("/api/billing/history", requireStripe, requireUser, async (req, res) => {
+  const after = req.query.after === undefined ? undefined : String(req.query.after);
+  if (after !== undefined && !/^(ch|py)_\w{1,100}$/.test(after)) return res.status(400).json({ error: "`after` must be the `next` of an earlier page" });
+  const { stripe_customer_id: customer } = await getBillingUser(req.user.id);
+  if (!customer) return res.json({ payments: [], next: null });
+
+  const [charges, sessions] = await Promise.all([
+    stripe.charges.list({ customer, limit: HISTORY_PAGE, ...(after && { starting_after: after }) }),
+    // A charge doesn't say which pack it paid for; its checkout does.
+    stripe.checkout.sessions.list({ customer, status: "complete", limit: 100 }),
+  ]).catch((err) => {
+    // A customer from the other mode (saved while testing, then live keys) has no payments here.
+    if (err.code === "resource_missing" && err.param === "customer") return [{ data: [], has_more: false }, { data: [] }];
+    throw err;
+  });
+  const packs = new Map(sessions.data.filter((s) => s.metadata?.pack_id).map((s) => [s.payment_intent, s.metadata]));
+  res.json({
+    payments: charges.data.filter((c) => c.status === "succeeded").map((c) => ({
+      id: c.id,
+      title: paymentTitle(c, packs),
+      amount: c.amount,
+      refunded: c.amount_refunded,
+      currency: c.currency,
+      createdAt: new Date(c.created * 1000).toISOString(),
+      receiptUrl: c.receipt_url ?? null,
+    })),
+    next: charges.has_more ? charges.data.at(-1).id : null,
+  });
 });

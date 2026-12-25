@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Plans · Video Translate</title>
+<script defer src="/visit.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Video Translate</a>
+    <nav class="nav" aria-label="Site">
+      <a href="/">Translate</a>
+      <a href="/plans" aria-current="page">Plans</a>
+      <a href="/billing">Billing</a>
+    </nav>
+    <button type="button" class="small" id="sign-out" hidden>Sign out</button>
+  </header>
+  <main>
+    <h1 class="page-title">Plans</h1>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <section aria-labelledby="monthly">
+      <h2 id="monthly">Monthly plans</h2>
+      <div class="plans" id="plans"></div>
+    </section>
+    <section class="packs block" id="packs" aria-labelledby="packs-title" hidden>
+      <h2 id="packs-title">Minute packs</h2>
+      <p>Pay once, no subscription. Used after your plan's minutes run out, and they don't expire.</p>
+      <div class="plans"></div>
+    </section>
+  </main>
+  <footer class="foot">
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/terms">Terms of Service</a>
+  </footer>
+</div>
+<script src="/lib/supabase.js"></script>
+<script type="module">
+import { api, button, el, fmtMoney, goTo, startSession } from "/session.js";
+const plansEl = document.getElementById("plans"), packsEl = document.getElementById("packs"), noticeEl = document.getElementById("notice");
+let plans = [], packs = [];
+let ads = null; // from /api/config; null when the site shows no ads
+let usage = null; // the signed-in user's plan; null while signed out or not loaded yet
+
+function notice(...content) { noticeEl.hidden = false; noticeEl.replaceChildren(...content); }
+const fmtPrice = (p) => fmtMoney(p.amount, p.currency) + (p.interval ? " / " + p.interval : "");
+const minutes = (sec) => `Videos up to ${Math.round(sec / 60)} min`;
+function card(name, price, features, action, current = false) {
+  return el("section", { className: "card plan" + (current ? " current" : "") },
+    el("h3", { textContent: name }),
+    el("div", { className: "price", textContent: price }),
+    el("ul", {}, ...features.map((textContent) => el("li", { textContent }))),
+    ...(action ? [action] : []));
+}
+
+/** Everyone can read the plans; the buttons need an account. */
+function render() {
+  if (!plans.length) return; // still loading, or couldn't be loaded
+  const subscribed = ["active", "trialing", "past_due"].includes(usage?.subscription?.status);
+  plansEl.replaceChildren(...plans.map((p) => {
+    const features = [`${p.monthly_minutes.toLocaleString()} minutes of video / month`, minutes(p.max_video_sec), p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
+    if (ads) features.push(p.show_ads ? "Shows ads" : "No ads");
+    const current = usage?.plan === p.id;
+    let action = null;
+    if (current) action = el("button", { type: "button", textContent: "Current plan", disabled: true });
+    else if (usage && p.purchasable) action = button(subscribed ? "Switch plan" : "Upgrade", () => subscribed ? goTo("/api/billing/portal") : goTo("/api/billing/checkout", { plan: p.id }), "primary");
+    return card(p.name, p.price ? fmtPrice(p.price) : p.paid ? "" : "Free", features, action, current);
+  }));
+  const onSale = packs.filter((p) => p.purchasable);
+  packsEl.hidden = !onSale.length;
+  packsEl.querySelector(".plans").replaceChildren(...onSale.map((p) => {
+    const features = [minutes(p.max_video_sec), "Minutes don't expire"];
+    if (ads) features.push("No ads while you have pack minutes");
+    return card(p.name, p.price ? fmtPrice(p.price) : "", features, usage && button("Buy minutes", () => goTo("/api/billing/checkout", { pack: p.id }), "primary"));
+  }));
+}
+
+const list = (path) => fetch(path).then((r) => { if (!r.ok) throw new Error(path + " answered " + r.status); return r.json(); });
+Promise.all([list("/api/plans"), list("/api/packs")])
+  .then((lists) => { [plans, packs] = lists; render(); })
+  .catch(() => plansEl.replaceChildren(el("p", { className: "history-error", textContent: "The plans couldn't be loaded. Reload to try again." })));
+
+const cancelled = new URLSearchParams(location.search).get("checkout") === "cancelled";
+if (cancelled) {
+  notice("Checkout cancelled. You haven't been charged.");
+  history.replaceState(null, "", location.pathname);
+}
+let latest = null; // the account on screen
+startSession(async (account, config) => {
+  latest = account;
+  ads = config.ads ?? null;
+  usage = null;
+  render();
+  if (!account) { notice(el("a", { href: "/", textContent: "Sign in" }), " to choose a plan or buy minutes."); return; }
+  if (!cancelled) noticeEl.hidden = true;
+  const r = await api("/api/me").catch(() => null);
+  const me = r?.ok ? await r.json() : null;
+  if (latest !== account) return; // signed out, or in as someone else, meanwhile
+  if (!me) { notice("Your current plan couldn't be loaded. Reload to try again."); return; }
+  usage = me.usage;
+  render();
+}).catch((err) => notice(`Sign-in is unavailable (${err.message}). Reload to try again.`));
+</script>
+</body>
+</html>

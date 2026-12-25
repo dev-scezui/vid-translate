@@ -79,7 +79,7 @@ function fileName(result, ext, track) {
  *  - otherwise waits and returns JSON { id, video, sourceLanguage, targetLanguage, segments }
  *  - ?format=srt|vtt|txt -> waits and returns that subtitle file as a download
  *    (&track=translation|original|bilingual, default translation)
- * Uses one translation and the video's length in minutes from the monthly quota; both are refunded if the
+ * Uses the video's length from the user's minutes; it is refunded if the
  * job fails or the client disconnects.
  */
 app.post("/api/jobs", requireUser, async (req, res) => {
@@ -102,8 +102,7 @@ app.post("/api/jobs", requireUser, async (req, res) => {
  * downloading or transcribing the video again. Transcripts aren't stored on
  * every plan, so the client sends back the segments it got (`text` is the
  * original). They must fit the earlier job's video length. Answers like
- * POST /api/jobs and uses the monthly quota the same way (one translation, and
- * the video's minutes).
+ * POST /api/jobs and uses the video's minutes again.
  */
 app.post("/api/jobs/:id/retranslate", requireUser, express.json({ limit: "2mb" }), async (req, res) => {
   const { targetLanguage, sourceLanguage = null, segments } = req.body ?? {};

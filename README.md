@@ -146,21 +146,21 @@ The app translates with Claude or Gemini. Each has its own request flow in `src/
 
 ## Plans and limits
 
-Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets three limits:
+Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets the limits:
 
-| Plan | Minutes of video per month | Translations per month | Longest video | History | Ads |
-|---|---|---|---|---|---|
-| `free` (the default for new accounts) | 15 | 5 | 3 min | none (nothing stored) | yes, once [set up](#ads-free-plan) |
-| `pro` | 300 | 200 | 30 min | kept 90 days | no |
-| `business` | 1,200 | 500 | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
+| Plan | Minutes of video per month | Longest video | History | Ads |
+|---|---|---|---|---|
+| `free` (the default for new accounts) | 15 | 3 min | none (nothing stored) | yes, once [set up](#ads-free-plan) |
+| `pro` | 300 | 30 min | kept 90 days | no |
+| `business` | 1,200 | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
 
-The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
+Users compare and buy plans and minute packs at `/plans`. The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
 
-- **Monthly count:** a translation is reserved when the job starts. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the translation is refunded. Counts reset on the 1st of each month (UTC). Once a user runs out, `POST /api/jobs` returns `402` with their usage.
-- **Monthly minutes:** API costs grow with video length, so this is the limit that protects your costs. A job takes its video's full length, also when it only translates an earlier transcript into another language. The length is checked against the minutes left as soon as it's known, before downloading, and is refunded if the job fails.
+- **Monthly minutes:** API costs grow with video length, so plans limit minutes, not the number of translations. A job takes its video's full length (at least 10 seconds), also when it only translates an earlier transcript into another language. The length is checked against the minutes left as soon as it's known, before downloading. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the minutes are refunded. They reset on the 1st of each month (UTC). Once a user runs out, `POST /api/jobs` returns `402`.
+- **Jobs at once:** a user can have 10 unfinished jobs, so nobody fills the queue alone. `POST /api/jobs` returns `429` beyond that.
 - **Video length:** checked from the site's metadata before downloading. If the site doesn't report a length, it's checked again on the extracted audio, before any paid transcription.
-- **Storage:** users, plans and jobs live in Supabase. The `jobs` table doubles as the usage ledger: every job that didn't end in `error` counts toward the monthly limit.
-- **Atomic checks:** account creation and the quota checks (`reserve_job` for translations, `charge_minutes` for minutes) run inside Postgres functions. They stay correct however many app servers you run. In a test, 20 simultaneous requests from a Free user produced exactly 5 jobs.
+- **Storage:** users, plans and jobs live in Supabase. The `jobs` table doubles as the usage ledger: every job that didn't end in `error` counts toward the monthly minutes.
+- **Atomic checks:** account creation and the quota checks (`reserve_job` when a job is created, `charge_minutes` once its length is known) run inside Postgres functions. They stay correct however many app servers you run. In a test, 10 simultaneous 3-minute jobs from a Free user (15 minutes) got exactly 5 through.
 - **Upgrades:** handled by Stripe subscriptions (see below). The admin endpoint can still change a plan by hand, for example to give someone free access.
 - **Free-plan abuse:** the free quota belongs to a Google account, so a made-up email no longer gets one. Someone with several Google accounts still gets a quota for each.
 
@@ -168,7 +168,7 @@ The tiers are rows in the `plans` table. Edit them in the Supabase table editor 
 
 People who don't want a subscription can buy minutes once: 100 or 300 (the `packs` table), on any plan.
 
-- **Order:** a job uses the plan's minutes first, then pack minutes for the rest. When the plan's translations or minutes have run out, a job uses pack minutes only and doesn't count as one of the month's translations.
+- **Order:** a job uses the plan's minutes first, then pack minutes for the rest. When the plan's minutes have run out, a job uses pack minutes only.
 - **Length and ads:** while there are pack minutes left, videos can be up to 1 hour (`PACK_MAX_VIDEO_SEC` in `src/config.js`) and there are no ads. History still depends on the plan.
 - **Balance:** pack minutes don't expire. The balance isn't stored: it's worked out from `pack_purchases` and the jobs that used them, so a failed job gives its minutes back.
 - **Refunds:** refund the payment in Stripe and the same share of the pack's minutes is taken back. If they were already used, the balance goes below zero and the next pack makes up for it. A chargeback doesn't remove minutes by itself.
@@ -192,7 +192,7 @@ Paid plans are monthly Stripe subscriptions ([minute packs](#minute-packs) are o
 
 1. A user clicks **Upgrade**. `POST /api/billing/checkout` sends them to a Stripe Checkout page.
 2. After they pay, Stripe calls `POST /api/stripe/webhook`. The app fetches the subscription from Stripe and sets the user's plan.
-3. **Manage billing** (`POST /api/billing/portal`) opens Stripe's Customer Portal, where users switch plans, cancel, update their card and download invoices. Each change comes back through the webhook.
+3. **Manage subscription**, on `/billing` (`POST /api/billing/portal`), opens Stripe's Customer Portal, where users switch plans, cancel, update their card and download invoices. Each change comes back through the webhook.
 
 How each subscription state maps to a plan:
 
@@ -265,7 +265,7 @@ The app servers keep no state, so you can run as many as you like behind a load 
 - Each job runs on the server that received the request and streams its result back over that connection, so no shared result storage is needed. Job status is in the database, so any server can answer `GET /api/jobs/:id`.
 - Each server runs up to `MAX_CONCURRENT_JOBS` at a time, using its local disk for temporary files, which are deleted when the job ends.
 - Load balancer idle timeouts must allow for the 15-second keep-alive comments on the event stream (most default to 60 seconds).
-- If a server dies mid-job, a sweep marks the job as failed (which refunds the translation) once it has made no progress for an hour. Every server runs the sweep every 10 minutes, and running it more than once is harmless.
+- If a server dies mid-job, a sweep marks the job as failed (which refunds its minutes) once it has made no progress for an hour. Every server runs the sweep every 10 minutes, and running it more than once is harmless.
 For heavy traffic, the next step is to split API servers from worker servers, with a proper queue between them (for example pg-boss on the same Postgres, or BullMQ with Redis), so a burst of jobs doesn't slow down API responses.
 
 ## API
@@ -278,7 +278,7 @@ Public. Returns `{ supabaseUrl, supabaseAnonKey, ads }`. A client needs the firs
 
 ### `GET /api/me`
 
-Shows your plan and usage: `used`, `remaining`, `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
+Shows your plan and usage: `used` (translations this month, not a limit), `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
 
 ### `GET /api/plans`
 
@@ -297,6 +297,10 @@ Lists the minute packs with their minutes and Stripe price.
 Returns `{ url }` for the Stripe Customer Portal.
 
 ### `POST /api/jobs`
+### `GET /api/billing/history`
+
+The signed-in user's own payments, for plans and minute packs, newest first: `{ payments, next }`. Each payment has its `title`, `amount` and `refunded` (in cents), `currency`, `createdAt` and `receiptUrl`. Pass `next` as `?after=` for the next page. The payments are read from Stripe each time and aren't stored; failed payments are left out. Users see them at `/billing`.
+
 
 ```json
 { "url": "https://www.tiktok.com/@user/video/123", "targetLanguage": "English", "sourceLanguage": "es" }
@@ -346,11 +350,11 @@ A comment line is sent every 5 seconds so proxies keep the connection open. The 
 
 Calls to the transcription and translation APIs are retried when they are rate-limited, overloaded or silent for too long, and each retry is reported. If a quota is used up (for example a daily free-tier limit), the job fails at once with that message.
 
-If the client disconnects before the result is ready, the job is cancelled and the translation is refunded. Since nothing is stored, a dropped connection loses the result, so long videos are safer over the event stream. If a job fails, you get `422` with the error, and the translation is refunded.
+If the client disconnects before the result is ready, the job is cancelled and its minutes are refunded. Since nothing is stored, a dropped connection loses the result, so long videos are safer over the event stream. If a job fails, you get `422` with the error, and its minutes are refunded.
 
 ### `POST /api/jobs/:id/retranslate`
 
-Translates an earlier job's transcript into another language. Nothing is downloaded or transcribed again, so it takes only as long as the translation. It uses one translation from the monthly quota, like any job.
+Translates an earlier job's transcript into another language. Nothing is downloaded or transcribed again, so it takes only as long as the translation. It uses the video's minutes again, like any job.
 
 ```json
 { "targetLanguage": "German", "sourceLanguage": "spanish", "segments": [{ "start": 0, "end": 3.2, "text": "Hola a todos." }] }

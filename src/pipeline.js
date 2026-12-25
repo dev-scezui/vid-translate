@@ -17,10 +17,12 @@ import { chargeMinutes, failStaleJobs, purgeExpiredHistory, reserveJob, saveResu
  * duration) is always kept for quotas.
  *
  * If the client disconnects before the result is ready, the job is cancelled
- * and the translation and its minutes are refunded (status 'error').
+ * and its minutes are refunded (status 'error').
  */
 const MAX_CONCURRENT = Number(process.env.MAX_CONCURRENT_JOBS ?? 2);
 const queue = [];
+// The least a job takes from the user's minutes, so very short videos (or ones a site reports as 0 seconds) aren't unlimited.
+const MIN_CHARGE_SEC = 10;
 let active = 0;
 
 setInterval(() => {
@@ -29,7 +31,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 /**
- * Reserve one translation from the user's quota (throws 402 when used up), then queue the job.
+ * Check that the user has minutes left (throws 402 if not), then queue the job.
  * @param {object} user
  * @param {{url: string|null, targetLanguage: string, sourceLanguage: string|null, from?: object}} input
  *   `from` translates an earlier job's transcript into another language instead of
@@ -158,7 +160,7 @@ async function runJob(job) {
     const message = cancelled ? "Cancelled: the client disconnected" : err.message;
     const expected = err.expected || err.status === 402; // 402: no minutes left
     if (!expected && !cancelled) console.error(`[job ${job.id}]`, err);
-    // Status 'error' refunds the translation and its minutes (they no longer count against the quota).
+    // Status 'error' refunds the job's minutes (they no longer count against the quota).
     await updateJob(job.id, { status: "error", error: message, finished_at: new Date().toISOString() }).catch((e) =>
       console.error(`[job ${job.id}] could not record failure:`, e),
     );
@@ -181,5 +183,5 @@ async function claimLength(job, durationSec) {
         : `the ${job.planName} plan allows up to ${fmt(limit)}. Upgrade or buy a minute pack to translate longer videos.`;
     throw Object.assign(new Error(`Video is ${fmt(durationSec)} long; ${reason}`), { expected: true });
   }
-  await chargeMinutes(job.id, durationSec);
+  await chargeMinutes(job.id, Math.max(durationSec, MIN_CHARGE_SEC));
 }

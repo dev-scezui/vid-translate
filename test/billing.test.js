@@ -9,7 +9,7 @@ import express from "express";
 process.env.STRIPE_SECRET_KEY = "sk_test_fake";
 process.env.STRIPE_WEBHOOK_SECRET = "whsec_fake";
 const src = (path) => new URL(`../src/${path}`, import.meta.url).href;
-let sessions, saved, created, synced;
+let sessions, saved, created, synced, charges, listed, customer;
 
 mock.module("stripe", {
   defaultExport: class {
@@ -21,11 +21,15 @@ mock.module("stripe", {
     };
     prices = { retrieve: async (id) => ({ unit_amount: id === "price_100" ? 500 : 999, currency: "usd", recurring: id === "price_100" ? null : { interval: "month" } }) };
     subscriptions = { retrieve: async (id) => { synced.push(id); return { id, status: "active", customer: "cus_1", items: { data: [] } }; } };
+    charges = { list: async (params) => { listed.push(params); if (charges instanceof Error) throw charges; return charges; } };
     checkout = {
       sessions: {
         create: async (params) => { created.push(params); return { url: "https://stripe.test/pay" }; },
         retrieve: async (id) => sessions[id],
-        list: async ({ payment_intent }) => ({ data: Object.values(sessions).filter((s) => s.payment_intent?.id === payment_intent) }),
+        list: async ({ payment_intent, customer }) =>
+          customer
+            ? { data: Object.values(sessions).map((s) => ({ ...s, payment_intent: s.payment_intent?.id })) } // not expanded in a list
+            : { data: Object.values(sessions).filter((s) => s.payment_intent?.id === payment_intent) },
       },
     };
   },
@@ -35,7 +39,7 @@ const pack = { id: "pack100", name: "100 minutes", minutes: 100, stripe_price_id
 mock.module(src("store.js"), {
   namedExports: {
     applySubscription: async () => {},
-    getBillingUser: async (id) => ({ id, email: "a@example.com", stripe_customer_id: "cus_1", subscription_status: "active" }),
+    getBillingUser: async (id) => ({ id, email: "a@example.com", stripe_customer_id: customer, subscription_status: "active" }),
     getPackById: async (id) => (id === "pack100" ? pack : id === "unpriced" ? { ...pack, stripe_price_id: null } : null),
     getPlanById: async () => null,
     listPacks: async () => [pack, { ...pack, id: "unpriced", stripe_price_id: null }],
@@ -54,7 +58,7 @@ before(async () => {
 });
 after(() => server.close());
 beforeEach(() => {
-  saved = []; created = []; synced = [];
+  saved = []; created = []; synced = []; listed = []; customer = "cus_1";
   sessions = {
     cs_1: {
       id: "cs_1", mode: "payment", payment_status: "paid", metadata: { user_id: "user-1", pack_id: "pack100", minutes: "100" },
@@ -122,4 +126,36 @@ test("other payments and forged events add nothing", async () => {
 test("a subscription checkout still goes to the subscription", async () => {
   await event("checkout.session.completed", { id: "cs_3", mode: "subscription", subscription: "sub_1", client_reference_id: "user-1" });
   assert.deepEqual([synced, saved], [["sub_1"], []]);
+});
+
+test("billing history lists the user's own payments, named after what they paid for", async () => {
+  const charge = { status: "succeeded", amount: 500, amount_refunded: 0, currency: "usd", created: 1_766_636_653, receipt_url: "https://pay.stripe.test/r", description: null };
+  charges = {
+    has_more: true,
+    data: [
+      { ...charge, id: "ch_1", payment_intent: "pi_1", amount_refunded: 200 },
+      { ...charge, id: "ch_2", payment_intent: "pi_2", status: "failed" },
+      { ...charge, id: "ch_3", payment_intent: "pi_3", description: "Subscription creation" },
+    ],
+  };
+  const { payments, next } = await (await fetch(base + "/api/billing/history")).json();
+  assert.deepEqual(payments.map((p) => [p.id, p.title, p.amount, p.refunded]), [["ch_1", "100-minute pack", 500, 200], ["ch_3", "Subscription", 500, 0]]);
+  assert.equal(payments[0].createdAt, new Date(1_766_636_653_000).toISOString());
+  assert.equal(next, "ch_3");
+
+  charges = { has_more: false, data: [] };
+  assert.deepEqual(await (await fetch(`${base}/api/billing/history?after=ch_3&customer=cus_2`)).json(), { payments: [], next: null });
+  assert.deepEqual(listed.map((l) => [l.customer, l.starting_after]), [["cus_1", undefined], ["cus_1", "ch_3"]], "always the signed-in user's customer");
+  assert.equal((await fetch(`${base}/api/billing/history?after=cus_2`)).status, 400);
+});
+
+test("someone who never paid has an empty history, without asking Stripe", async () => {
+  customer = null;
+  assert.deepEqual(await (await fetch(base + "/api/billing/history")).json(), { payments: [], next: null });
+  assert.equal(listed.length, 0);
+
+  // Saved in test mode, and unknown to Stripe since the switch to live keys.
+  customer = "cus_test";
+  charges = Object.assign(new Error("No such customer"), { code: "resource_missing", param: "customer" });
+  assert.deepEqual(await (await fetch(base + "/api/billing/history")).json(), { payments: [], next: null });
 });

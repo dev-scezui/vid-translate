@@ -93,6 +93,11 @@ test("a video over the length limit uses no minutes", async () => {
   assert.deepEqual(charges, []);
 });
 
+test("a very short video uses at least 10 seconds", async () => {
+  await (await createJob({ id: "user" }, { url: null, targetLanguage: "French", sourceLanguage: null, from: from(0) })).result;
+  assert.deepEqual(charges, [10]);
+});
+
 test("a video that doesn't fit in the minutes left is refused before downloading", async () => {
   minutesLeft = 1;
   videoInfo = { title: "Long", uploader: "Ana", durationSec: 120, description: null };
