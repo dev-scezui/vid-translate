@@ -68,7 +68,8 @@ function render() {
   if (!plans.length) return; // still loading, or couldn't be loaded
   const subscribed = ["active", "trialing", "past_due"].includes(usage?.subscription?.status);
   plansEl.replaceChildren(...plans.map((p) => {
-    const features = [`${p.monthly_minutes.toLocaleString()} minutes of video / month`, minutes(p.max_video_sec), p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
+    const perMonth = `${p.monthly_minutes.toLocaleString()} minutes of video / month`;
+    const features = [p.daily_minutes != null ? `${p.daily_minutes} minutes of video / day, up to ${p.monthly_minutes.toLocaleString()} / month` : perMonth, minutes(p.max_video_sec), p.history_days ? `History kept ${p.history_days} days` : "No saved history"];
     if (ads) features.push(p.show_ads ? "Shows ads" : "No ads");
     const current = usage?.plan === p.id;
     let action = null;

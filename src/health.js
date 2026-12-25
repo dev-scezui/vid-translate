@@ -48,8 +48,8 @@ async function checkDatabase() {
   if (!db) return fail("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
   const problems = [];
   for (const table of TABLES) {
-    // Naming a column catches a database that is missing a migration (Google sign-in, monthly minutes).
-    const columns = { users: "auth_user_id", plans: "monthly_minutes" }[table] ?? "*";
+    // Naming a column catches a database that is missing a migration (Google sign-in, daily minutes).
+    const columns = { users: "auth_user_id", plans: "monthly_minutes, daily_minutes" }[table] ?? "*";
     const { error } = await db.from(table).select(columns).limit(0).abortSignal(AbortSignal.timeout(TIMEOUT_MS));
     if (error) problems.push(`${table}: ${error.message}`);
   }

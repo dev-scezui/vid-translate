@@ -162,19 +162,21 @@ The app translates with Claude, Gemini or a model on Groq. Each has its own requ
 
 Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and the plan sets the limits:
 
-| Plan | Minutes of video per month | Longest video | History | Ads |
+| Plan | Minutes of video | Longest video | History | Ads |
 |---|---|---|---|---|
-| `free` (the default for new accounts) | 15 | 15 min (the whole month's minutes) | kept 30 days | yes, once [set up](#ads-free-plan) |
-| `pro` | 300 | 30 min | kept 90 days | no |
-| `business` | 1,200 | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
+| `free` (the default for new accounts) | 5 a day, up to 30 a month | 5 min | kept 30 days | yes, once [set up](#ads-free-plan) |
+| `pro` | 300 a month | 30 min | kept 90 days | no |
+| `business` | 1,200 a month | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
 
 Users compare and buy plans and minute packs at `/plans`, once [payments are on](#stripe-billing). The tiers are rows in the `plans` table. Edit them in the Supabase table editor and the change takes effect immediately, with no deploy.
 
-- **Monthly minutes:** API costs grow with video length, so plans limit minutes, not the number of translations. A job takes its video's full length (at least 10 seconds), also when it only translates an earlier transcript into another language. The length is checked against the minutes left as soon as it's known, before downloading. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the minutes are refunded. They reset on the 1st of each month (UTC). Once a user runs out, `POST /api/jobs` returns `402`.
+- **Monthly minutes:** API costs grow with video length, so plans limit minutes, not the number of translations. A job takes its video's full length (at least 10 seconds), also when it only translates an earlier transcript into another language. The length is checked against the minutes left as soon as it's known, before downloading. If the job fails for any reason (a bad link, a video over the length limit, a download or API error), the minutes are refunded. They reset on the 1st of each month (UTC).
+- **Daily minutes:** a plan can also limit minutes per day, within the monthly ones (`plans.daily_minutes`; empty means no daily limit). Only Free has one. The day resets at midnight UTC, and a job counts on the day it was started. Pack minutes cover whatever the day can't.
+- **Running out:** once a user has no minutes left for the day or the month, `POST /api/jobs` returns `402`.
 - **Jobs at once:** a user can have 10 unfinished jobs, so nobody fills the queue alone. `POST /api/jobs` returns `429` beyond that.
 - **Video length:** checked from the site's metadata before downloading. If the site doesn't report a length, it's checked again on the extracted audio, before any paid transcription.
 - **Storage:** users, plans and jobs live in Supabase. The `jobs` table doubles as the usage ledger: every job that didn't end in `error` counts toward the monthly minutes.
-- **Atomic checks:** account creation and the quota checks (`reserve_job` when a job is created, `charge_minutes` once its length is known) run inside Postgres functions. They stay correct however many app servers you run. In a test, 10 simultaneous 3-minute jobs from a Free user (15 minutes) got exactly 5 through.
+- **Atomic checks:** account creation and the quota checks (`reserve_job` when a job is created, `charge_minutes` once its length is known) run inside Postgres functions. They stay correct however many app servers you run. In a test, 10 simultaneous 3-minute jobs from a user with 15 minutes left got exactly 5 through.
 - **Upgrades:** handled by Stripe subscriptions (see below). The admin endpoint can still change a plan by hand, for example to give someone free access.
 - **Free-plan abuse:** the free quota belongs to a Google account, so a made-up email no longer gets one. Someone with several Google accounts still gets a quota for each.
 
@@ -299,7 +301,7 @@ Public. Returns `{ supabaseUrl, supabaseAnonKey, ads, payments }`. A client need
 
 ### `GET /api/me`
 
-Shows your plan and usage: `used` (translations this month, not a limit), `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `secondsRemaining` and `packSeconds` (the same two balances, to the second), `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
+Shows your plan and usage: `used` (translations this month, not a limit), `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `secondsRemaining` and `packSeconds` (the same two balances, to the second), `dailyMinutes`, `secondsRemainingToday` and `dayResetsAt` (null on plans without a daily limit), `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
 
 ### `GET /api/plans`
 

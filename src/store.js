@@ -52,7 +52,7 @@ async function q(promise) {
 /** Every plan. max_video_sec is what this server accepts, so the plan cards never promise more. */
 export async function listPlans() {
   const plans = await q(
-    supabase.from("plans").select("id, name, max_video_sec, monthly_minutes, history_days, show_ads, stripe_price_id").order("sort"),
+    supabase.from("plans").select("id, name, max_video_sec, daily_minutes, monthly_minutes, history_days, show_ads, stripe_price_id").order("sort"),
   );
   return plans.map((p) => ({ ...p, max_video_sec: capVideoSec(p.max_video_sec) }));
 }
@@ -88,7 +88,7 @@ export async function getUsage(userId) {
 
 /**
  * Check the user's quota and insert a queued job in one transaction.
- * Throws status 402 when the plan's minutes are used up and no pack minutes are
+ * Throws status 402 when the plan's minutes for the day or month are used up and no pack minutes are
  * left, and 429 when the user has too many unfinished jobs.
  * @returns {Promise<{planName: string, maxVideoSec: number, historyDays: number|null, hasPack: boolean}>}
  */
@@ -96,7 +96,7 @@ export const reserveJob = (userId, jobId, input) =>
   q(supabase.rpc("reserve_job", { p_user_id: userId, p_job_id: jobId, p_input: input }));
 
 /**
- * Take a job's video length from the user's monthly minutes, then from their packs,
+ * Take a job's video length from the plan's minutes for the day and month, then from their packs,
  * and record it on the job. Throws status 402 when it doesn't fit in what's left.
  */
 export const chargeMinutes = (jobId, seconds) =>
