@@ -156,6 +156,7 @@ import { embedOf } from "/lib/embed.js";
 import { languageName, languageNames, MAX_SPOKEN, SPOKEN_LANGUAGES } from "/lib/languages.js";
 import { FORMATS, formatClock } from "/lib/subtitles.js";
 import { createMenu } from "/menu.js";
+import { createFilter, makeSearchable } from "/picker.js";
 import { createWatch } from "/player.js";
 import { api, ask, button, el, notify, signInWithGoogle, signOut, startSession } from "/session.js";
 import { createTranscript } from "/transcript.js";
@@ -581,7 +582,9 @@ async function checkLink() {
 
 // ---- Languages spoken in the video, a hint for the transcriber. None: detect automatically. ----
 const spokenBoxes = SPOKEN_LANGUAGES.map((code) => el("input", { type: "checkbox", name: "spoken", value: code }));
-document.querySelector("#spoken fieldset").append(...spokenBoxes.map((box) => el("label", {}, box, languageName(box.value))));
+const spokenLabels = spokenBoxes.map((box) => el("label", {}, box, languageName(box.value)));
+const spokenFilter = createFilter("Search languages", spokenLabels);
+document.querySelector("#spoken fieldset").append(spokenFilter.element, ...spokenLabels);
 const spokenCodes = () => spokenBoxes.filter((box) => box.checked).map((box) => box.value);
 function syncSpoken() {
   const codes = spokenCodes();
@@ -589,6 +592,7 @@ function syncSpoken() {
   document.getElementById("spoken-now").textContent = languageNames(codes) ?? "detect automatically";
 }
 document.getElementById("spoken").addEventListener("change", syncSpoken);
+document.getElementById("spoken").addEventListener("toggle", spokenFilter.clear);
 syncSpoken(); // the browser may have restored earlier choices
 
 const translateLabel = () => `Translate into ${f.lang.value}`;
@@ -614,6 +618,7 @@ function showPreview(url, video) {
 }
 f.onsubmit = (e) => { e.preventDefault(); if (!controller) checkLink(); };
 f.url.addEventListener("input", clearPreview); // it showed another link's video
+makeSearchable(f.lang, document.querySelector('label[for="lang"]'));
 f.lang.addEventListener("change", () => {
   const go = previewEl.querySelector("button");
   if (go) go.textContent = translateLabel();
@@ -725,10 +730,12 @@ function translateAgain(result, card) {
   const select = el("select", { id, name: "targetLanguage" });
   for (const o of f.lang.options) if (o.value !== result.targetLanguage) select.append(new Option(o.text, o.value));
   if (f.lang.value !== result.targetLanguage) select.value = f.lang.value;
+  const label = el("label", { htmlFor: id, textContent: "Also translate into" });
   const form = el("form", { className: "again", ariaLabel: "Translate into another language" },
-    el("div", { className: "field" }, el("label", { htmlFor: id, textContent: "Also translate into" }), select),
+    el("div", { className: "field" }, label, select),
     el("button", { textContent: "Translate" }),
     el("p", { className: "hint", textContent: "Uses one translation. The video isn't downloaded or transcribed again." }));
+  makeSearchable(select, label);
   form.onsubmit = (e) => {
     e.preventDefault();
     if (controller) return;

@@ -88,7 +88,8 @@ form:has([data-error="url-error"]:user-invalid) #url-error { display:block; }
 .spoken fieldset { display:grid; grid-template-columns:repeat(auto-fill, minmax(9.5rem, 1fr)); gap:0 .75rem; margin:0; padding:0; border:0; }
 .spoken legend { padding:0 0 .35rem; color:var(--muted); font-size:.875rem; }
 .spoken label { display:flex; align-items:center; gap:.5rem; min-height:2.75rem; cursor:pointer; }
-.spoken input { flex:none; width:1.15rem; height:1.15rem; min-height:0; margin:0; padding:0; }
+.spoken .filter { grid-column:1 / -1; max-width:20rem; margin-bottom:.35rem; }
+.spoken input[type="checkbox"] { flex:none; width:1.15rem; height:1.15rem; min-height:0; margin:0; padding:0; }
 .spoken label:has(:disabled) { color:var(--muted); cursor:default; }
 .signin { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; }
 .signin p { flex:1 1 18rem; margin:0; color:var(--muted); }
@@ -222,6 +223,23 @@ button.menu-button { min-width:2.25rem; padding-inline:0; font-size:1.375rem; fo
 .menu :focus-visible { outline-offset:-3px; }
 /* Without popovers the actions are simply part of the page. */
 @supports not selector(:popover-open) { .menu-button { display:none; } }
+
+/* ---- Searchable lists ------------------------------------------------ */
+.picker { position:relative; }
+.picker::after { content:""; position:absolute; inset-block-start:calc(50% - .4rem); inset-inline-end:1rem; width:.5rem; height:.5rem; border:solid var(--muted); border-width:0 2px 2px 0; rotate:45deg; pointer-events:none; }
+.picker-input { padding-inline-end:2.25rem; text-overflow:ellipsis; cursor:pointer; }
+.picker-input[aria-expanded="true"] { cursor:text; }
+.picker-list { position:fixed; inset:auto; z-index:2; margin:0; padding:.375rem; max-width:calc(100vw - 1rem); max-height:min(18rem, 45dvh); overflow:auto; overscroll-behavior:contain; color:var(--fg); background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--radius-sm); box-shadow:0 8px 24px -8px rgb(0 0 0 / .35); }
+@supports (position-area: block-end) {
+  .picker-list { margin-block:.25rem; position-area:block-end span-inline-end; position-try-fallbacks:flip-block, flip-inline, flip-block flip-inline; }
+}
+.picker-list ul { list-style:none; margin:0; padding:0; }
+.picker-list li { padding:.5rem .75rem; border-radius:6px; font-size:.9375rem; white-space:nowrap; cursor:pointer; }
+.picker-list li:hover { background:var(--sunken); }
+.picker-list li.active { background:var(--highlight); }
+.picker-list li[aria-selected="true"] { font-weight:700; }
+.picker-none { margin:0; padding:.5rem .75rem; color:var(--muted); font-size:.9375rem; }
+@media (pointer: coarse) { .picker-list li { padding-block:.7rem; } }
 
 /* ---- About the site, on the home page -------------------------------- */
 .about { display:grid; gap:2.5rem; padding-top:2.5rem; border-top:1px solid var(--line); }
