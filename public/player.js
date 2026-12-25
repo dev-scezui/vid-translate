@@ -237,7 +237,8 @@ export function createWatch(embed, transcript, title) {
     element,
     async start() {
       try {
-        transcript.onSeek(await site.connect(frame, { onTime, onError }));
+        const seek = await site.connect(frame, { onTime, onError });
+        if (element.isConnected) transcript.onSeek(seek); // it may have been closed meanwhile
       } catch {
         subtitle.textContent = "";
         problem.textContent = `The subtitles can't follow the video, because ${site.name}'s player script didn't load. An ad blocker may be stopping it. You can still read them below.`;

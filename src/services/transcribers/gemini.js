@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { config } from "../../config.js";
 import { callWithRetry } from "../../lib/apiRetry.js";
+import { geminiLocales } from "../../lib/languages.js";
 import { toSegments } from "../../lib/segments.js";
 
 /*
@@ -11,8 +12,9 @@ import { toSegments } from "../../lib/segments.js";
 
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
-// With speaker labels on, the API takes at most 30 minutes of audio per request.
-export const MAX_CHUNK_SEC = 25 * 60;
+// With speaker labels on, gemini-transcribe-1 takes at most 15 minutes of audio per
+// request (gemini-3.5-transcribe: 30). Parts can come out slightly over this length.
+export const MAX_CHUNK_SEC = 14 * 60;
 
 // Offsets look like "8.100s".
 const seconds = (offset) => Number.parseFloat(offset ?? "0") || 0;
@@ -49,10 +51,11 @@ async function upload(audio, origin, signal) {
 }
 
 /** Same arguments and result as transcribe() in ../transcribe.js (with `model` for the transcriber), plus `speaker` on each segment. */
-export async function transcribe(chunks, { model, signal, onProgress = () => {} }) {
+export async function transcribe(chunks, { model, languages = [], signal, onProgress = () => {} }) {
   const { apiKey, baseURL } = config.providers.gemini;
   if (!apiKey) throw new Error("Set GEMINI_API_KEY to transcribe with Gemini");
   const { origin } = new URL(baseURL);
+  const locales = geminiLocales(languages);
   const retry = { service: `Transcription (${model})`, signal, stallMs: REQUEST_TIMEOUT_MS, onRetry: (warning) => onProgress({ warning }) };
 
   const segments = [];
@@ -73,7 +76,11 @@ export async function transcribe(chunks, { model, signal, onProgress = () => {} 
             model,
             input: [{ type: "audio", uri: uploaded.uri, mime_type: "audio/mpeg" }],
             generation_config: {
-              transcription_config: { mode: { type: "verbatim", diarization_mode: "speaker", timestamp_granularities: ["word"] } },
+              transcription_config: {
+                // Without codes, the API detects the languages itself.
+                ...(locales.length ? { language_codes: locales } : {}),
+                mode: { type: "verbatim", diarization_mode: "speaker", timestamp_granularities: ["word"] },
+              },
             },
           }),
           signal: attempt.signal,

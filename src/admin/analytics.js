@@ -6,7 +6,10 @@ const number = new Intl.NumberFormat();
 // Days are UTC on the server, so they're written in UTC too.
 const shortDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const longDay = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }); // in the admin's own time zone
 const date = (day) => new Date(`${day}T00:00:00Z`);
+
+const DEVICES = { desktop: "Desktop", mobile: "Phone", tablet: "Tablet" };
 
 const VISITORS = { key: "visitors", name: "Visitors", color: "var(--series-1)" };
 const VIEWS = { key: "views", name: "Page views", color: "var(--series-2)" };
@@ -36,17 +39,17 @@ export function renderAnalytics(root, data) {
       h("tr", {}, h("th", { scope: "row" }, longDay.format(date(d.day))), ...["visitors", "views", "signups", "translations"].map((key) => h("td", { class: "num" }, number.format(d[key])))),
     ),
   );
-  const devices = { desktop: "Desktop", mobile: "Phone", tablet: "Tablet" };
   $("[data-lists]", root).replaceChildren(
     ranking("Where visits come from", "Site", "Visitors", data.sources, { name: (row) => row.name ?? "Direct or unknown", empty: "No visits in this period." }),
     ranking("Pages", "Page", "Views", data.pages, { empty: "No visits in this period." }),
-    ranking("Devices", "Device", "Visitors", data.devices, { name: (row) => devices[row.name] ?? row.name, empty: "No visits in this period." }),
+    ranking("Devices", "Device", "Visitors", data.devices, { name: (row) => DEVICES[row.name] ?? row.name, empty: "No visits in this period." }),
     ranking("Languages translated into", "Language", "Translations", data.languages, { empty: "No finished translations in this period." }),
     ranking("Video sites", "Site", "Translations", data.platforms, { empty: "No finished translations in this period." }),
     ranking("All accounts by plan", "Plan", "Users", data.plans, {
       name: (row) => (row.subscribed ? `${row.name} (${number.format(row.subscribed)} subscribed)` : row.name),
       empty: "No plans.",
     }),
+    visitorList(data.visitors),
     ranking("Why translations failed", "Error", "Times", data.errors, { empty: "Nothing failed in this period.", wide: true }),
   );
 }
@@ -111,6 +114,43 @@ function ranking(title, nameHeading, countHeading, rows, { name = (row) => row.n
           ),
         )
       : h("p", { class: "empty" }, empty),
+  );
+}
+
+/** The latest IP addresses, or null if the database can't list them yet. */
+function visitorList(visitors) {
+  const cell = (text, props = {}) => h("td", props, text);
+  return h(
+    "section",
+    { class: "card panel wide", "aria-labelledby": "visitor-list" },
+    h("h2", { id: "visitor-list" }, "Visitors by IP address"),
+    visitors?.length
+      ? h(
+          "div",
+          { class: "table-wrap", tabindex: "0", role: "region", "aria-labelledby": "visitor-list" },
+          h(
+            "table",
+            { class: "days" },
+            h("thead", {}, h("tr", {}, ...["IP address", "Last seen", "Device", "Came from"].map((name) => h("th", { scope: "col" }, name)), h("th", { scope: "col", class: "num" }, "Views"))),
+            h(
+              "tbody",
+              {},
+              ...visitors.map((v) =>
+                h(
+                  "tr",
+                  {},
+                  h("th", { scope: "row" }, v.ip),
+                  cell(dateTime.format(new Date(v.lastSeen))),
+                  cell(DEVICES[v.device] ?? v.device),
+                  cell(v.source ?? "Direct or unknown"),
+                  cell(number.format(v.views), { class: "num" }),
+                ),
+              ),
+            ),
+          ),
+        )
+      : h("p", { class: "empty" }, visitors ? "No IP addresses recorded in this period." : "Run the latest migration (supabase db push) to record IP addresses."),
+    visitors?.length > 0 && h("p", { class: "hint" }, "The 100 latest at most, in your time zone. Addresses are erased after 30 days. People on the same network can share one."),
   );
 }
 

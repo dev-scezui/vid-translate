@@ -90,6 +90,7 @@ test("transcribe asks for word timestamps, keeps every line it heard and re-base
     assert.match(lastBody, /name="model"\r\n\r\nwhisper-large-v3-turbo\r\n/);
     assert.match(lastBody, /name="timestamp_granularities\[\]"\r\n\r\nword\r\n/);
     assert.match(lastBody, /name="timestamp_granularities\[\]"\r\n\r\nsegment\r\n/);
+    assert.doesNotMatch(lastBody, /name="language"/);
     assert.deepEqual(out, {
       text: "Hello there, how are you? Thanks for watching!",
       language: "english",
@@ -99,6 +100,11 @@ test("transcribe asks for word timestamps, keeps every line it heard and re-base
         { start: 620, end: 621, text: "Thanks for watching!" },
       ],
     });
+    // Whisper takes one language, so it isn't given one of several.
+    await transcribe([{ file, offsetSec: 0, durationSec: 30 }], { transcriber, languages: ["tl"] });
+    assert.match(lastBody, /name="language"\r\n\r\ntl\r\n/);
+    await transcribe([{ file, offsetSec: 0, durationSec: 30 }], { transcriber, languages: ["en", "tl"] });
+    assert.doesNotMatch(lastBody, /name="language"/);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

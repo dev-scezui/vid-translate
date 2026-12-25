@@ -11,7 +11,18 @@ test("link errors say what to do, without the downloader's output", () => {
   assert.match(failed("Unsupported URL: https://example.com/"), /isn't supported/);
   assert.match(failed("[Instagram] abc: Requested content is not available, rate-limit reached or login required"), /Only public videos/);
   assert.match(failed("[youtube] abc: Video unavailable"), /isn't available/);
+  assert.match(failed("[youtube] abc: Private video. Sign in if you've been granted access to this video"), /is private/);
   assert.match(failed("[TikTok] abc: Unable to extract webpage data"), /Couldn't read this link/);
+});
+
+test("a site limiting our requests isn't reported as a private or deleted video", () => {
+  for (const text of [
+    "[youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication.",
+    "[youtube] abc: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour.",
+    "[youtube] abc: Unable to download webpage: HTTP Error 429: Too Many Requests",
+  ]) {
+    assert.match(say(`yt-dlp failed (exit 1): ERROR: ${text}`, "fetching_info"), /limiting our requests/);
+  }
 });
 
 test("no stage's error names a tool or model", () => {

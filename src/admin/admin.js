@@ -5,7 +5,7 @@ import { renderAnalytics } from "./analytics.js";
 import { $, h } from "./dom.js";
 
 const TASKS = ["translation", "transcription"];
-const PROVIDER_NAMES = { claude: "Claude", gemini: "Gemini", groq: "Groq", whisper: "Whisper" };
+const PROVIDER_NAMES = { claude: "Claude (Anthropic)", gemini: "Gemini (Google)", groq: "Groq", whisper: "Whisper" };
 const HEADERS = { "X-Admin-Request": "1" };
 
 const loginView = $("#login-view");
@@ -34,9 +34,14 @@ async function api(url, { method = "GET", body } = {}) {
   return data;
 }
 
+let clearStatus;
+
+/** Show a message at the bottom of the page. Errors stay until the next message; the rest go away by themselves. */
 function announce(message, kind = "ok") {
+  clearTimeout(clearStatus);
   status.dataset.kind = kind;
   status.textContent = message;
+  if (message && kind !== "error") clearStatus = setTimeout(() => announce(""), 8000);
 }
 
 /** Run an action, and report its error (if any) in the status line. */
@@ -151,151 +156,277 @@ range.addEventListener("change", () => {
 
 // ---- Models -------------------------------------------------------------------
 
+const EFFORTS = { "": "Model's default", low: "Low", medium: "Medium", high: "High" };
+
+/** For the form that adds a model: an example id, and where the provider lists its ids. */
+const MODEL_IDS = {
+  translation: {
+    claude: { example: "claude-opus-5-5", list: "https://platform.claude.com/docs/en/about-claude/models/overview" },
+    gemini: { example: "gemini-3.8-flash", list: "https://ai.google.dev/gemini-api/docs/models" },
+    groq: { example: "openai/gpt-oss-120b", list: "https://console.groq.com/docs/models", note: "Include the maker's name before the slash. The model must support strict structured outputs." },
+  },
+  transcription: {
+    whisper: { example: "whisper-large-v3-turbo", list: "https://console.groq.com/docs/models", note: "Runs on Groq, unless TRANSCRIBE_BASE_URL on the server points somewhere else." },
+    gemini: { example: "gemini-3.5-transcribe", list: "https://ai.google.dev/gemini-api/docs/models" },
+  },
+};
+
+const results = new Map(); // model id -> its last test, { status, detail }
+
 async function load() {
   state = await api("/api/admin/models");
   for (const task of TASKS) render(task);
+  $("#tasks").hidden = false;
 }
 
 const section = (task) => $(`section[data-task="${task}"]`);
-const describe = (m) => [m.model, m.effort && `effort ${m.effort}`].filter(Boolean).join(", ");
-
-function inUseText(task, inUse) {
-  const verb = task === "translation" ? "Translating" : "Transcribing";
-  const what = [`${verb} with `, h("strong", {}, describe(inUse)), ` (${PROVIDER_NAMES[inUse.provider]}). `];
-  if (inUse.source === "locked") {
-    return [...what, "TRANSCRIBE_MODEL in the server's environment fixes this model, so the list below can't change it."];
-  }
-  if (inUse.source === "default") {
-    const settings = state.envSettings[task];
-    const from = settings.length ? `the server's .env (${settings.join(", ")})` : "the server's default for the API keys that are set";
-    return [...what, `This comes from ${from}. Choose a model below to manage it here.`];
-  }
-  return what;
-}
+const effortName = (effort) => EFFORTS[effort ?? ""] ?? effort;
 
 function render(task) {
   const root = section(task);
   const inUse = state.inUse[task];
-  $("[data-in-use]", root).replaceChildren(...inUseText(task, inUse));
   const rows = state.models.filter((m) => m.task === task);
-  const columns = task === "translation" ? 5 : 4;
-  $("tbody", root).replaceChildren(
-    ...(rows.length ? rows.map((m) => modelRow(m, inUse.source === "locked")) : [h("tr", {}, h("td", { colspan: columns, class: "empty" }, "No models yet. Add one below."))]),
+  // A default or locked model has no id, but may be in the list too. It's shown once, as the one in use.
+  const current = rows.find((m) => (inUse.id ? m.id === inUse.id : m.provider === inUse.provider && m.model === inUse.model));
+  const others = rows.filter((m) => m !== current).sort((a, b) => state.keys[b.provider] - state.keys[a.provider]);
+
+  $("[data-current]", root).replaceChildren(...currentModel(task, inUse, current));
+  $("[data-others-title]", root).textContent = inUse.source === "locked" ? "Other models" : "Switch to another model";
+  $("[data-others]", root).replaceChildren(
+    ...(others.length ? others.map((m) => otherModel(m, inUse.source === "locked")) : [h("li", { class: "model empty" }, "No other models yet. Add one below.")]),
   );
+  for (const option of $("form", root).provider.options) {
+    option.textContent = PROVIDER_NAMES[option.value] + (state.keys[option.value] ? "" : ", no API key yet");
+  }
 }
 
-function modelRow(m, locked) {
-  const hasKey = state.keys[m.provider];
-  const result = h("span", { class: "result" });
-  const useReason = locked ? "Fixed by TRANSCRIBE_MODEL" : !hasKey ? `${state.keySettings[m.provider]} isn't set` : null;
-  return h(
-    "tr",
-    {},
-    h("th", { scope: "row" }, h("code", {}, m.model)),
+/** The highlighted box: the model in use, and why it's this one if it wasn't chosen here. `row` is its row in the list, if it has one. */
+function currentModel(task, inUse, row) {
+  const hasKey = state.keys[inUse.provider];
+  const chosenHere = inUse.source === "dashboard";
+  const canKeep = inUse.source === "default" && row && hasKey;
+  const settings = state.envSettings[task];
+  const why = {
+    locked: "TRANSCRIBE_MODEL on the server fixes this model. To choose one here, remove that setting and restart the server.",
+    default:
+      (settings.length ? `Nobody has chosen a model here yet, so the server uses its .env settings (${settings.join(", ")}). ` : "Nobody has chosen a model here yet, so the server picked this one. ") +
+      (canKeep ? "Keep it, or switch to another below." : "Choose one below to manage it here."),
+  }[inUse.source];
+  return [
     h(
-      "td",
-      { "data-label": "Provider" },
-      PROVIDER_NAMES[m.provider],
-      !hasKey && h("span", { class: "no-key" }, `${state.keySettings[m.provider]} not set`),
-    ),
-    m.task === "translation" && h("td", { "data-label": "Effort" }, effortInput(m)),
-    h(
-      "td",
-      { "data-label": "Status" },
-      m.active
-        ? h("span", { class: "chip" }, "In use")
-        : h("button", { type: "button", class: "small primary", disabled: Boolean(useReason), title: useReason, onclick: () => attempt(() => activate(m)) }, "Use"),
-    ),
-    h(
-      "td",
-      { "data-label": "Actions" },
+      "div",
+      { class: "row" },
+      h(
+        "div",
+        { class: "title" },
+        h("span", { class: "chip" }, "In use now"),
+        h("strong", { class: "name" }, inUse.model),
+        h("span", { class: "by" }, PROVIDER_NAMES[inUse.provider], task === "translation" && !chosenHere && ` · Thinking level: ${effortName(inUse.effort)}`),
+      ),
+      chosenHere && task === "translation" && effortSelect(row),
       h(
         "div",
         { class: "actions" },
-        h("button", { type: "button", class: "small", onclick: (e) => { const button = e.currentTarget; attempt(() => check(m, button, result)); } }, "Check"),
-        h(
-          "button",
-          { type: "button", class: "small danger", disabled: m.active, title: m.active ? "Choose another model first" : null, onclick: () => attempt(() => remove(m)) },
-          "Remove",
-        ),
-        result,
+        canKeep && h("button", { type: "button", class: "small primary", onclick: () => attempt(() => keep(row, inUse)) }, "Keep this model"),
+        row && hasKey && testButton(row),
       ),
     ),
+    !hasKey && h("p", { class: "note", "data-status": "fail" }, `New videos will fail: ${state.keySettings[inUse.provider]} isn't set on the server.`),
+    why && h("p", { class: "note" }, why),
+    row && resultLine(row),
+  ].filter(Boolean);
+}
+
+function otherModel(m, locked) {
+  const hasKey = state.keys[m.provider];
+  return h(
+    "li",
+    { class: "model", "data-model": m.id, tabindex: "-1" },
+    h(
+      "div",
+      { class: "row" },
+      h("div", { class: "title" }, h("span", { class: "name" }, m.model), h("span", { class: "by" }, PROVIDER_NAMES[m.provider])),
+      m.task === "translation" && effortSelect(m),
+      h(
+        "div",
+        { class: "actions" },
+        hasKey && !locked && h("button", { type: "button", class: "small primary", "aria-label": `Use this model: ${m.model}`, onclick: () => attempt(() => activate(m)) }, "Use this model"),
+        hasKey && testButton(m),
+        // Only while TRANSCRIBE_MODEL overrides it can the chosen model be in this list. The server won't remove it.
+        !m.active && h("button", { type: "button", class: "small danger", "aria-label": `Remove ${m.model}`, onclick: () => askToRemove(m) }, "Remove"),
+      ),
+    ),
+    m.active && h("p", { class: "note muted" }, "Chosen here, but TRANSCRIBE_MODEL overrides it."),
+    !hasKey && h("p", { class: "note", "data-status": "warn" }, `To use it, set ${state.keySettings[m.provider]} in the server's .env and restart the server.`),
+    resultLine(m),
   );
 }
 
-function effortInput(m) {
-  const input = h("input", {
-    value: m.effort ?? "",
-    placeholder: "default",
-    list: "efforts",
-    pattern: "[a-zA-Z]{1,16}",
-    autocomplete: "off",
-    spellcheck: "false",
-    autocapitalize: "none",
-    "aria-label": `Effort for ${m.model}`,
-  });
-  input.addEventListener("change", () =>
-    attempt(async () => {
-      if (!input.checkValidity()) {
-        input.value = m.effort ?? "";
-        throw new Error("Effort is one word, such as low, or empty for the model's default.");
-      }
-      const updated = await api(`/api/admin/models/${m.id}`, { method: "PATCH", body: { effort: input.value } });
-      Object.assign(m, updated);
-      if (m.active) Object.assign(state.inUse[m.task], { effort: updated.effort });
-      $("[data-in-use]", section(m.task)).replaceChildren(...inUseText(m.task, state.inUse[m.task]));
-      announce(`${m.model} now uses ${updated.effort ? `effort ${updated.effort}` : "the model's default effort"}.`);
-    }),
+let saving = Promise.resolve(); // one save at a time, so quick changes are stored in order
+
+function effortSelect(m) {
+  // A level set through the API may be another word than the usual ones.
+  const levels = Object.entries({ ...EFFORTS, [m.effort ?? ""]: effortName(m.effort) });
+  const select = h(
+    "select",
+    { "aria-label": `Thinking level for ${m.model}`, autocomplete: "off" },
+    ...levels.map(([value, name]) => h("option", { value, selected: value === (m.effort ?? "") }, name)),
   );
-  return input;
+  select.addEventListener("change", () => {
+    const effort = select.value;
+    saving = saving.then(() =>
+      attempt(async () => {
+        try {
+          Object.assign(m, await api(`/api/admin/models/${m.id}`, { method: "PATCH", body: { effort } }));
+        } catch (err) {
+          select.value = m.effort ?? "";
+          throw err;
+        }
+        announce(`Saved. Thinking level for ${m.model}: ${effortName(m.effort)}.`);
+      }),
+    );
+  });
+  return h("label", { class: "level" }, "Thinking level", select);
 }
 
 async function activate(m) {
   await api(`/api/admin/models/${m.id}/activate`, { method: "POST" });
   await load();
-  announce(`New ${m.task} jobs use ${m.model}.`);
-  // The Use button is gone; keep keyboard focus nearby, on the line that names the new model.
-  $("[data-in-use]", section(m.task)).focus();
+  announce(`Done. New videos use ${m.model} for ${m.task}.`);
+  // The button is gone; keep keyboard focus nearby, on the box that names the new model.
+  $("[data-current]", section(m.task)).focus();
 }
 
-async function check(m, button, result) {
-  button.disabled = true;
-  button.textContent = "Checking…";
-  result.textContent = "";
-  try {
-    const { status: outcome, detail } = await api(`/api/admin/models/${m.id}/check`);
-    result.dataset.status = outcome;
-    result.textContent = detail;
-    announce(`${m.model}: ${detail}`, outcome === "fail" ? "error" : "ok");
-  } finally {
-    button.disabled = false;
-    button.textContent = "Check";
-  }
+/** Choose the model the server already uses by default, with the thinking level it has now. */
+async function keep(m, inUse) {
+  if (m.effort !== inUse.effort) await api(`/api/admin/models/${m.id}`, { method: "PATCH", body: { effort: inUse.effort } });
+  await activate(m);
 }
+
+// ---- Testing a model
+
+const TEST_RESULTS = { ok: "Test passed", warn: "Might not work", fail: "Test failed" };
+
+function testButton(m) {
+  const button = h("button", { type: "button", class: "small", "aria-label": `Test ${m.model}` }, "Test");
+  button.addEventListener("click", () =>
+    attempt(async () => {
+      button.disabled = true;
+      button.textContent = "Testing…";
+      try {
+        const { status: outcome } = await test(m);
+        announce(`${m.model}: ${TEST_RESULTS[outcome].toLowerCase()}.`, outcome === "ok" ? "ok" : "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Test";
+      }
+    }),
+  );
+  return button;
+}
+
+function showResult(line, m) {
+  const result = results.get(m.id);
+  if (!result) return;
+  line.dataset.status = result.status;
+  line.textContent = `${TEST_RESULTS[result.status]}: ${result.detail}`;
+}
+
+function resultLine(m) {
+  const line = h("p", { class: "note", "data-result": m.id });
+  showResult(line, m);
+  return line;
+}
+
+/** Ask the provider about a model, and show the answer under it. */
+async function test(m) {
+  const result = await api(`/api/admin/models/${m.id}/check`);
+  results.set(m.id, result);
+  const line = $(`[data-result="${m.id}"]`); // looked up now: the list may have been drawn again meanwhile
+  if (line) showResult(line, m);
+  return result;
+}
+
+// ---- Removing a model
+
+const removeDialog = $("#remove-dialog");
+let removing = null;
+
+function askToRemove(m) {
+  removing = m;
+  $("[data-name]", removeDialog).textContent = m.model;
+  removeDialog.showModal();
+}
+
+removeDialog.addEventListener("close", () => {
+  const confirmed = removeDialog.returnValue === "remove";
+  removeDialog.returnValue = ""; // Esc doesn't set one, so an old answer could be read again
+  if (confirmed) attempt(() => remove(removing));
+});
 
 async function remove(m) {
   await api(`/api/admin/models/${m.id}`, { method: "DELETE" });
   await load();
   announce(`Removed ${m.model}.`);
-  $(".table-wrap", section(m.task)).focus();
+  $("[data-others-title]", section(m.task)).focus();
 }
 
-for (const form of document.querySelectorAll("form.add")) {
+// ---- Adding a model
+
+for (const form of document.querySelectorAll(".add form")) {
+  const { task } = form.dataset;
+  const showHint = () => {
+    const { example, list, note } = MODEL_IDS[task][form.provider.value];
+    $("[data-hint]", form).replaceChildren(
+      "For example ", h("code", {}, example), ". ", note ? `${note} ` : "",
+      h("a", { href: list, target: "_blank", rel: "noreferrer" }, "Find model ids (opens a new tab)"),
+    );
+  };
+  form.provider.addEventListener("change", showHint);
+  showHint();
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    const button = $("button[type=submit]", form);
+    const error = $("[data-error]", form);
+    button.disabled = true;
+    announce("");
+    error.textContent = "";
     attempt(async () => {
-      const body = { task: form.dataset.task, provider: form.provider.value, model: form.model.value.trim() };
-      if (form.effort) body.effort = form.effort.value.trim().toLowerCase();
-      const added = await api("/api/admin/models", { method: "POST", body });
-      // reset() (unlike emptying the field) also clears :user-invalid, so the empty field isn't shown as an error.
-      form.reset();
-      form.provider.value = body.provider;
-      await load();
-      announce(`Added ${added.model}. Choose Use to switch to it.`);
-      form.model.focus();
-    });
+      let added;
+      try {
+        added = await api("/api/admin/models", { method: "POST", body: readForm(form) });
+      } catch (err) {
+        if (err instanceof SignedOut) throw err;
+        error.textContent = err.message; // next to the button, where a pop-up could cover it
+        form.model.focus();
+        return;
+      }
+      await showAdded(added, form, showHint);
+    }).finally(() => (button.disabled = false));
   });
+}
+
+function readForm(form) {
+  const body = { task: form.dataset.task, provider: form.provider.value, model: form.model.value.trim() };
+  if (form.effort) body.effort = form.effort.value;
+  return body;
+}
+
+/** Put a model that was just added on the page, and test it. */
+async function showAdded(added, form, showHint) {
+  // reset() (unlike emptying the field) also clears :user-invalid, so the empty field isn't shown as an error.
+  form.reset();
+  showHint();
+  await load();
+  form.closest("details").open = false;
+  // A model the server already uses by default moves to the box at the top instead of the list.
+  ($(`[data-model="${added.id}"]`) ?? $("[data-current]", section(added.task))).focus();
+  if (!state.keys[added.provider]) return announce(`Added ${added.model}. It needs an API key before you can use it.`);
+  announce(`Added ${added.model}. Testing it…`);
+  const { status: outcome } = await test(added);
+  if (outcome === "ok") announce(`Added ${added.model}, and the test passed. It isn't used until you choose it.`);
+  else announce(`Added ${added.model}, but it ${outcome === "warn" ? "might not work" : "failed the test"}. See the note under it.`, "error");
 }
 
 // ---- Start ----------------------------------------------------------------------

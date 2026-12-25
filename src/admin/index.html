@@ -34,7 +34,7 @@
   [hidden] { display:none !important; }
   html { accent-color:var(--primary); -webkit-text-size-adjust:100%; text-size-adjust:100%; }
   body { margin:0; font:1rem/1.5 var(--font); color:var(--fg); background:var(--bg); }
-  .page { max-width:64rem; margin-inline:auto; padding:1.25rem 1.25rem 4rem; }
+  .page { max-width:64rem; margin-inline:auto; padding:1.25rem 1.25rem 6rem; }
   h1, h2, h3 { line-height:1.2; text-wrap:balance; }
   h1 { font-size:1.75rem; margin:0 0 .5rem; }
   h2 { font-size:1.25rem; margin:0 0 .35rem; }
@@ -60,7 +60,7 @@
   .check { display:flex; align-items:center; gap:.45rem; font-size:.875rem; font-weight:400 !important; }
 
   .top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:2rem; }
-  .brand { display:flex; align-items:center; gap:.6rem; margin:0; font-weight:800; }
+  .brand { display:flex; align-items:center; gap:.6rem; color:inherit; font-weight:800; text-decoration:none; }
   .brand-mark { display:grid; align-content:end; justify-items:center; gap:3px; width:2rem; height:1.5rem; padding-bottom:4px; border-radius:6px; background:var(--primary); }
   .brand-mark::before, .brand-mark::after { content:""; height:3px; border-radius:2px; background:var(--on-primary); }
   .brand-mark::before { width:1.35rem; }
@@ -71,12 +71,13 @@
   .card { padding:1.5rem; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
   .login { display:grid; gap:1rem; max-width:24rem; margin:10vh auto 0; }
   .login p { margin:0; }
-  .form-error { color:var(--error); font-size:.9375rem; }
+  .form-error { margin:0; color:var(--error); font-size:.9375rem; }
   .form-error:empty { display:none; }
 
-  .status { min-height:1.5rem; margin:0 0 1rem; font-weight:600; }
-  .status[data-kind="error"] { color:var(--error); }
-  .status[data-kind="ok"] { color:var(--success); }
+  /* Floats at the bottom, so it's in sight whichever part of the page was used. */
+  .status { position:fixed; inset-block-end:1rem; inset-inline:1rem; z-index:1; width:fit-content; max-width:min(40rem, calc(100% - 2rem)); margin:0 auto; padding:.7rem 1rem; overflow-wrap:anywhere; font-weight:600; background:var(--surface); border:1px solid var(--line-strong); border-inline-start:4px solid var(--success); border-radius:var(--radius-sm); box-shadow:0 8px 28px -8px rgb(0 0 0 / .4); }
+  .status:empty { visibility:hidden; }
+  .status[data-kind="error"] { color:var(--error); border-inline-start-color:var(--error); }
 
   .views { display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:1rem; }
   .views a { display:grid; place-items:center; min-height:2.75rem; padding:.45rem 1rem; border-radius:var(--radius-sm); color:var(--fg); font-weight:600; text-decoration:none; }
@@ -122,12 +123,39 @@
   .bar { display:block; height:6px; min-width:2px; margin-top:.25rem; border-radius:0 3px 3px 0; background:var(--series-1); }
   .daily { margin-bottom:1rem; }
   .daily summary { padding:.6rem 0; font-weight:600; cursor:pointer; }
-  .daily .table-wrap { max-height:28rem; background:var(--surface); }
-  .daily thead { position:sticky; inset-block-start:0; }
+  .daily .table-wrap { background:var(--surface); }
+  .table-wrap { max-height:28rem; }
+  .panel .hint { margin-top:.6rem; }
+  .panel .days td { white-space:nowrap; }
+  .days thead { position:sticky; inset-block-start:0; }
 
-  .task { margin-top:1.5rem; }
-  .in-use { margin:0 0 1rem; padding:.7rem 1rem; border:1px solid var(--line); border-inline-start:4px solid var(--primary); border-radius:var(--radius-sm); background:var(--highlight); }
-  .in-use:focus-visible { outline-offset:3px; }
+  .task { margin-top:1rem; padding:1rem 1.25rem .6rem; }
+  .task h2 { display:inline; margin-inline-end:.5rem; font-size:1.125rem; }
+  .task h3 { margin:.9rem 0 .1rem; color:var(--muted); font-size:.875rem; }
+  .task h3:focus-visible, .current:focus-visible, .model:focus-visible { outline-offset:3px; }
+  .lead { display:inline; font-size:.875rem; }
+
+  .current { margin-top:.6rem; padding:.55rem .8rem; border:1px solid var(--line); border-inline-start:4px solid var(--primary); border-radius:var(--radius-sm); background:var(--highlight); }
+  .chip { padding:.05rem .55rem; border-radius:99px; background:var(--primary); color:var(--on-primary); font-size:.75rem; font-weight:700; white-space:nowrap; }
+
+  .models { margin:0; padding:0; list-style:none; }
+  .model { padding:.4rem 0; border-bottom:1px solid var(--line); }
+  .model:last-child { border-bottom:0; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.35rem 1rem; }
+  .title { display:flex; flex:1 1 16rem; flex-wrap:wrap; align-items:baseline; gap:0 .6rem; min-width:0; }
+  .name { min-width:0; font-weight:650; overflow-wrap:anywhere; }
+  .by { color:var(--muted); font-size:.875rem; }
+  .level { display:flex; align-items:center; gap:.5rem; font-size:.875rem; }
+  .level select { width:auto; min-height:2.25rem; padding:.2rem .5rem; }
+  .actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+  .note { font-size:.875rem; }
+  .task .note { margin:.15rem 0 0; }
+  /* Smaller with a mouse; touch screens keep the larger targets. */
+  @media (pointer: fine) { .task .row :is(button, select) { min-height:1.875rem; padding-block:.1rem; } }
+  .note:empty { display:none; }
+  .note[data-status="ok"] { color:var(--success); }
+  .note[data-status="warn"] { color:var(--warn); }
+  .note[data-status="fail"] { color:var(--error); }
 
   .table-wrap { overflow:auto; container-type:inline-size; border:1px solid var(--line); border-radius:var(--radius-sm); }
   table { width:100%; border-collapse:separate; border-spacing:0; font-size:.9375rem; }
@@ -135,39 +163,32 @@
   tbody tr:last-child > * { border-bottom:0; }
   thead th { font-size:.8125rem; font-weight:600; color:var(--muted); background:var(--sunken); }
   tbody th { font-weight:600; white-space:nowrap; }
-  td input { min-height:2.25rem !important; max-width:9rem; padding:.25rem .5rem !important; }
-  .actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
-  .chip { display:inline-block; padding:.1rem .6rem; border-radius:99px; background:var(--primary); color:var(--on-primary); font-size:.8125rem; font-weight:700; white-space:nowrap; }
-  .no-key { display:block; color:var(--warn); font-size:.8125rem; }
-  .result { flex-basis:100%; font-size:.8125rem; color:var(--muted); }
-  .result[data-status="ok"] { color:var(--success); }
-  .result[data-status="warn"] { color:var(--warn); }
-  .result[data-status="fail"] { color:var(--error); }
   .empty { color:var(--muted); }
 
-  /* Narrow: each model becomes a card, with labels in front of its values. */
   @container (width < 36rem) {
-    table:not(.days), table:not(.days) :is(thead, tbody, tr, th, td) { display:block; }
-    table:not(.days) thead { display:none; }
-    table:not(.days) tr { padding:.5rem 0; border-bottom:1px solid var(--line); }
-    table:not(.days) tbody tr:last-child { border-bottom:0; }
-    table:not(.days) :is(th, td) { border:0; padding:.3rem .75rem; }
     .days :is(th, td) { padding:.5rem .4rem; font-size:.8125rem; }
-    td[data-label]::before { content:attr(data-label) ": "; color:var(--muted); font-size:.8125rem; }
   }
 
-  .add { display:grid; grid-template-columns:10rem minmax(0, 1fr) auto; align-items:end; gap:.75rem; margin-top:1rem; padding:1rem; border:1px dashed var(--line-strong); border-radius:var(--radius-sm); }
-  .add[data-task="translation"] { grid-template-columns:10rem minmax(0, 1fr) 9rem auto; }
-  .add h3, .add .hint { grid-column:1 / -1; margin:0; }
-  .add .hint { font-size:.875rem; }
-  @media (width < 40rem) { .add, .add[data-task="translation"] { grid-template-columns:1fr; } }
+  .add { margin-top:.2rem; }
+  .add summary { width:fit-content; padding:.4rem 0; font-size:.875rem; font-weight:600; cursor:pointer; }
+  .add form { display:grid; gap:.7rem; max-width:30rem; margin-bottom:.6rem; padding:.8rem 1rem 1rem; background:var(--sunken); border-radius:var(--radius-sm); }
+  .add form button { justify-self:start; }
+  .hint { margin:0; color:var(--muted); font-size:.875rem; }
+  .hint a { color:inherit; }
+
+  dialog { width:min(26rem, calc(100% - 2rem)); padding:1.5rem; color:var(--fg); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); }
+  dialog:modal { overscroll-behavior:contain; }
+  dialog::backdrop { overflow:hidden; overscroll-behavior:contain; background:rgb(0 0 0 / .5); }
+  dialog h1 { font-size:1.25rem; }
+  dialog p { margin:0 0 1.25rem; overflow-wrap:anywhere; }
+  dialog .actions { justify-content:flex-end; }
 </style>
 <script type="module" src="admin.js"></script>
 </head>
 <body>
 <div class="page">
   <header class="top">
-    <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Video Translate <span class="tag">Admin</span></p>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Video Translate <span class="tag">Admin</span></a>
     <div class="who" id="who" hidden>
       <span>Signed in as <strong id="who-name"></strong></span>
       <button type="button" class="small" id="sign-out">Sign out</button>
@@ -225,63 +246,73 @@
 
     <div id="models-view" hidden>
     <h1>Models</h1>
-    <p class="muted">New jobs use the model marked <strong>In use</strong>. A switch reaches every server within 30 seconds, and a job that is already running finishes with the model it started on. API keys stay in the server's environment.</p>
+    <p class="muted">A switch applies to new videos within 30 seconds. <strong>Test</strong> checks the API key and model id with the provider, for free.</p>
 
-    <section class="task" data-task="translation" aria-labelledby="translation-title">
+    <div id="tasks" hidden>
+    <section class="task card" data-task="translation" aria-labelledby="translation-title">
       <h2 id="translation-title">Translation</h2>
-      <p class="in-use" data-in-use tabindex="-1"></p>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="translation-title">
-        <table>
-          <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Effort</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <form class="add" data-task="translation">
-        <h3>Add a translation model</h3>
-        <p class="muted hint">Groq model ids include the maker, such as openai/gpt-oss-120b. A Groq model must support strict structured outputs.</p>
-        <div class="field">
-          <label for="translation-provider">Provider</label>
-          <select id="translation-provider" name="provider" autocomplete="off"><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="groq">Groq</option></select>
-        </div>
-        <div class="field">
-          <label for="translation-model">Model id</label>
-          <input id="translation-model" name="model" placeholder="gemini-3.6-flash" pattern="[A-Za-z0-9._:\/@\-]{1,120}" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" required>
-        </div>
-        <div class="field">
-          <label for="translation-effort">Effort <span class="muted">(optional)</span></label>
-          <input id="translation-effort" name="effort" list="efforts" placeholder="default" pattern="[a-zA-Z]{1,16}" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
-        </div>
-        <button type="submit">Add</button>
-      </form>
+      <p class="muted lead">Higher thinking levels can translate better, but are slower and cost more.</p>
+      <div class="current" data-current tabindex="-1" role="group" aria-label="In use for translation"></div>
+      <h3 data-others-title tabindex="-1">Switch to another model</h3>
+      <ul class="models" role="list" data-others></ul>
+      <details class="add">
+        <summary>Add a model that isn't listed</summary>
+        <form data-task="translation" aria-label="Add a translation model">
+          <div class="field">
+            <label for="translation-provider">Provider</label>
+            <select id="translation-provider" name="provider" autocomplete="off"><option value="claude"></option><option value="gemini"></option><option value="groq"></option></select>
+          </div>
+          <div class="field">
+            <label for="translation-model">Model id</label>
+            <input id="translation-model" name="model" aria-describedby="translation-hint" pattern="[A-Za-z0-9._:\/@\-]{1,120}" title="Letters, digits and . _ : / @ - only, without spaces" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" required>
+            <p class="hint" id="translation-hint" data-hint></p>
+          </div>
+          <div class="field">
+            <label for="translation-effort">Thinking level</label>
+            <select id="translation-effort" name="effort" autocomplete="off"><option value="">Model's default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+            <p class="hint">Not sure? Leave it on the model's default.</p>
+          </div>
+          <p class="form-error" role="alert" data-error></p>
+          <button type="submit" class="primary">Add and test</button>
+        </form>
+      </details>
     </section>
 
-    <section class="task" data-task="transcription" aria-labelledby="transcription-title">
+    <section class="task card" data-task="transcription" aria-labelledby="transcription-title">
       <h2 id="transcription-title">Transcription</h2>
-      <p class="in-use" data-in-use tabindex="-1"></p>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="transcription-title">
-        <table>
-          <thead><tr><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <form class="add" data-task="transcription">
-        <h3>Add a transcription model</h3>
-        <p class="muted hint">Whisper models run on Groq, or on TRANSCRIBE_BASE_URL if it's set. Gemini also labels who is speaking.</p>
-        <div class="field">
-          <label for="transcription-provider">Provider</label>
-          <select id="transcription-provider" name="provider" autocomplete="off"><option value="whisper">Whisper</option><option value="gemini">Gemini</option></select>
-        </div>
-        <div class="field">
-          <label for="transcription-model">Model id</label>
-          <input id="transcription-model" name="model" placeholder="whisper-large-v3-turbo" pattern="[A-Za-z0-9._:\/@\-]{1,120}" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" required>
-        </div>
-        <button type="submit">Add</button>
-      </form>
+      <p class="muted lead">Turns the video's speech into text. Gemini also labels who is speaking.</p>
+      <div class="current" data-current tabindex="-1" role="group" aria-label="In use for transcription"></div>
+      <h3 data-others-title tabindex="-1">Switch to another model</h3>
+      <ul class="models" role="list" data-others></ul>
+      <details class="add">
+        <summary>Add a model that isn't listed</summary>
+        <form data-task="transcription" aria-label="Add a transcription model">
+          <div class="field">
+            <label for="transcription-provider">Provider</label>
+            <select id="transcription-provider" name="provider" autocomplete="off"><option value="whisper"></option><option value="gemini"></option></select>
+          </div>
+          <div class="field">
+            <label for="transcription-model">Model id</label>
+            <input id="transcription-model" name="model" aria-describedby="transcription-hint" pattern="[A-Za-z0-9._:\/@\-]{1,120}" title="Letters, digits and . _ : / @ - only, without spaces" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" required>
+            <p class="hint" id="transcription-hint" data-hint></p>
+          </div>
+          <p class="form-error" role="alert" data-error></p>
+          <button type="submit" class="primary">Add and test</button>
+        </form>
+      </details>
     </section>
-
-    <datalist id="efforts"><option value="low"></option><option value="medium"></option><option value="high"></option></datalist>
+    </div>
     </div>
   </main>
 </div>
+
+<dialog id="remove-dialog" aria-labelledby="remove-title">
+  <h1 id="remove-title">Remove this model?</h1>
+  <p><strong data-name></strong> will leave the list. You can add it again later.</p>
+  <form method="dialog" class="actions">
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="remove" class="danger">Remove</button>
+  </form>
+</dialog>
 </body>
 </html>

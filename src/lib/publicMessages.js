@@ -7,6 +7,8 @@
 // Why a site's video couldn't be read, from yt-dlp's error text.
 const LINK_PROBLEMS = [
   [/unsupported url/i, "This link isn't supported. Paste the link to a single public video."],
+  // Before the sign-in check: YouTube words this one as "Sign in to confirm you're not a bot", even for public videos.
+  [/not a bot|HTTP Error 429|rate-limited by/i, "The video's site is limiting our requests right now. Try again in a few minutes."],
   [/private|log ?in|sign in|cookies|members[- ]only|not authorized/i, "This video is private, or its site asks for a sign-in. Only public videos can be translated."],
   [/not available in your|geo.?restrict/i, "This video isn't available in our server's region."],
   [/no video|no media/i, "There is no video at this link."],

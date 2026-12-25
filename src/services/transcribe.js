@@ -101,15 +101,16 @@ export function splitAtWords(segments, words) {
  * With the Gemini provider, segments also carry a `speaker` label and may
  * overlap in time; see ./transcribers/gemini.js.
  * @param {{file: string, offsetSec: number, durationSec: number}[]} chunks
- * @param {{transcriber: {provider: "whisper"|"gemini", model: string}, language?: string,
+ * @param {{transcriber: {provider: "whisper"|"gemini", model: string}, languages?: string[],
  *   signal?: AbortSignal, onProgress?: (progress: object) => void}} opts
- *   transcriber is the model to use (see models.js). language is an ISO-639-1
- *   hint, e.g. "es" (not used by the Gemini provider).
+ *   transcriber is the model to use (see models.js). languages are ISO-639-1
+ *   hints, e.g. ["en", "tl"]. Whisper takes only one, so with several it detects.
  * @returns {Promise<{text: string, language: string|null, segments: {start: number, end: number, text: string, speaker?: string}[]}>}
  */
-export async function transcribe(chunks, { transcriber, language, signal, onProgress = () => {} }) {
+export async function transcribe(chunks, { transcriber, languages = [], signal, onProgress = () => {} }) {
   const { provider, model } = transcriber;
-  if (provider === "gemini") return gemini.transcribe(chunks, { model, signal, onProgress });
+  if (provider === "gemini") return gemini.transcribe(chunks, { model, languages, signal, onProgress });
+  const language = languages.length === 1 ? languages[0] : undefined;
   const openai = getClient();
   const verbose = !/gpt-4o.*transcribe/i.test(model);
 

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { config } from "./config.js";
 import { validateVideoUrl } from "./lib/validateUrl.js";
+import { readSpokenLanguages } from "./lib/languages.js";
 import { readSegments } from "./lib/transcript.js";
 import { run } from "./lib/exec.js";
 import { createJob } from "./pipeline.js";
@@ -43,9 +44,12 @@ app.use(shareRouter);
 const here = path.dirname(fileURLToPath(import.meta.url));
 // `extensions` serves public/privacy.html at /privacy, and so on.
 app.use(express.static(path.join(here, "..", "public"), { extensions: ["html"] }));
+// A result being watched has its own address. The home page opens it, for its signed-in owner.
+app.get("/watch/:id", (_req, res) => res.sendFile(path.join(here, "..", "public", "index.html")));
 // The browser builds subtitle files with the same code the server uses.
 app.get("/lib/subtitles.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "subtitles.js")));
 app.get("/lib/embed.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "embed.js")));
+app.get("/lib/languages.js", (_req, res) => res.type("text/javascript").sendFile(path.join(here, "lib", "languages.js")));
 // Sign-in library for the page, served from the installed package rather than a CDN.
 const supabaseJs = path.join(here, "..", "node_modules", "@supabase", "supabase-js", "dist", "umd", "supabase.js");
 app.get("/lib/supabase.js", (_req, res) => res.sendFile(supabaseJs));
@@ -79,7 +83,8 @@ function fileName(result, ext, track) {
 
 /**
  * POST /api/jobs
- * body: { url, targetLanguage = "English", sourceLanguage? }
+ * body: { url, targetLanguage = "English", sourceLanguage? } where sourceLanguage is an
+ * ISO-639-1 code or a list of up to 3, for videos that mix languages
  *
  * The result comes back on this request:
  *  - Accept: text/event-stream -> Server-Sent Events: `job`, `status` and `progress`, then `result` or `error`
@@ -93,12 +98,10 @@ app.post("/api/jobs", requireUser, async (req, res) => {
   const { url, targetLanguage = "English", sourceLanguage } = req.body ?? {};
   if (!url) return res.status(400).json({ error: "`url` is required" });
   if (!isLanguageName(targetLanguage)) return res.status(400).json({ error: TARGET_LANGUAGE_ERROR });
-  if (sourceLanguage != null && !/^[a-z]{2}$/i.test(sourceLanguage)) {
-    return res.status(400).json({ error: "`sourceLanguage` must be an ISO-639-1 code, e.g. \"es\"" });
-  }
+  const languages = readSpokenLanguages(sourceLanguage);
   const mode = resultMode(req);
   const safeUrl = await validateVideoUrl(url);
-  await sendJob(req, res, mode, { url: safeUrl, targetLanguage, sourceLanguage: sourceLanguage?.toLowerCase() ?? null });
+  await sendJob(req, res, mode, { url: safeUrl, targetLanguage, languages });
 });
 
 /**

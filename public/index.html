@@ -82,6 +82,12 @@
         </select>
       </div>
       <button class="primary">Check video</button>
+      <details class="spoken" id="spoken">
+        <summary>Spoken in the video: <span id="spoken-now">detect automatically</span></summary>
+        <fieldset>
+          <legend>If the video mixes languages, you can choose up to 3 of them. Otherwise, leave this empty.</legend>
+        </fieldset>
+      </details>
       <p class="error" id="url-error">⚠ Enter a full link, starting with https://</p>
     </form>
     <div id="preview" role="status"></div>
@@ -97,7 +103,7 @@
         <h2 id="how">How it works</h2>
         <ol>
           <li><strong>Paste a link.</strong> Use the address of a single public video. We show you its title and picture first, so you can check it's the right one.</li>
-          <li><strong>Pick a language.</strong> There are more than 30 to translate into. You don't need to know which language the video is in.</li>
+          <li><strong>Pick a language.</strong> There are more than 30 to translate into. You don't need to know which language the video is in, but if it mixes several, you can say which.</li>
           <li><strong>Get the text.</strong> We turn the speech into timed lines and translate them. You can follow each step while it runs.</li>
         </ol>
       </section>
@@ -147,6 +153,7 @@
 <script type="module">
 import { loadAd } from "/ad.js";
 import { embedOf } from "/lib/embed.js";
+import { languageName, languageNames, MAX_SPOKEN, SPOKEN_LANGUAGES } from "/lib/languages.js";
 import { FORMATS, formatClock } from "/lib/subtitles.js";
 import { createMenu } from "/menu.js";
 import { createWatch } from "/player.js";
@@ -268,12 +275,16 @@ async function getSaved(id) {
   if (!r.ok) throw new Error(j.error);
   return j;
 }
-async function openHistory(id) {
-  let item;
+async function openHistory(id, { watch = false } = {}) {
+  let item, error;
   try { item = await getSaved(id); }
-  catch (err) { notify("Couldn't open this translation", errorText(err)); return; }
+  catch (err) { error = errorText(err); }
+  if (watch && watchedId() !== id) return; // went elsewhere while it loaded
+  if (error || !watch) leaveWatchUrl();
+  if (error) { notify("Couldn't open this translation", error); return; }
   setStatus(item.video?.title ?? "Saved translation");
   out.replaceChildren(renderResult(item));
+  syncWatch();
   statusEl.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 async function deleteSaved(id, title) {
@@ -289,6 +300,30 @@ async function deleteSaved(id, title) {
   links.delete(id);
   linksChanged();
 }
+
+// ---- Watching: a result's video is open while the address is /watch/<its id> ----
+const watchedId = () => /^\/watch\/([0-9a-f-]{36})$/i.exec(location.pathname)?.[1] ?? null;
+const leaveWatchUrl = () => { if (watchedId()) history.replaceState(null, "", "/"); };
+function openWatch(id) {
+  history.pushState({ fromResult: true }, "", "/watch/" + id);
+  syncWatch();
+}
+function closeWatch() {
+  if (history.state?.fromResult) { history.back(); return; } // popstate does the rest
+  leaveWatchUrl(); // opened by its address: there may be nothing of ours to go back to
+  syncWatch();
+}
+/** Open and close the videos on this page to match the address. */
+function syncWatch() {
+  if (!account) return;
+  const id = watchedId(), cards = [...out.querySelectorAll(".result")];
+  for (const card of cards) card.setWatching?.(card.dataset.id === id);
+  if (!id || cards.some((card) => card.dataset.id === id)) return;
+  // Not on this page: after a reload, or Back to an earlier one. A running job keeps its place.
+  if (controller) leaveWatchUrl();
+  else openHistory(id, { watch: true });
+}
+addEventListener("popstate", syncWatch);
 
 // ---- Sharing ----
 /** Show the current links everywhere: in the history, and on the results on this page. */
@@ -387,6 +422,7 @@ function showAccount() {
   accountEl.textContent = ""; signin.hidden = Boolean(account); f.hidden = true;
   clearHistory(); out.replaceChildren(); setStatus("");
   refresh();
+  syncWatch();
 }
 function showNotice(text) { noticeEl.hidden = false; noticeEl.textContent = text; }
 async function startSignIn() {
@@ -543,6 +579,18 @@ async function checkLink() {
   finally { if (checking === check) checking = null; checkButton.disabled = Boolean(controller); }
 }
 
+// ---- Languages spoken in the video, a hint for the transcriber. None: detect automatically. ----
+const spokenBoxes = SPOKEN_LANGUAGES.map((code) => el("input", { type: "checkbox", name: "spoken", value: code }));
+document.querySelector("#spoken fieldset").append(...spokenBoxes.map((box) => el("label", {}, box, languageName(box.value))));
+const spokenCodes = () => spokenBoxes.filter((box) => box.checked).map((box) => box.value);
+function syncSpoken() {
+  const codes = spokenCodes();
+  for (const box of spokenBoxes) box.disabled = !box.checked && codes.length >= MAX_SPOKEN;
+  document.getElementById("spoken-now").textContent = languageNames(codes) ?? "detect automatically";
+}
+document.getElementById("spoken").addEventListener("change", syncSpoken);
+syncSpoken(); // the browser may have restored earlier choices
+
 const translateLabel = () => `Translate into ${f.lang.value}`;
 function showPreview(url, video) {
   const facts = [video.uploader, video.platform, video.durationSec ? formatClock(video.durationSec) : null].filter(Boolean).join(" · ");
@@ -551,7 +599,7 @@ function showPreview(url, video) {
   if (video.caption) text.append(el("p", { className: "sub caption-text", dir: "auto", textContent: video.caption }));
   const go = button(translateLabel(), () => {
     out.replaceChildren();
-    startJob("/api/jobs", { url, targetLanguage: f.lang.value }, { into: out });
+    startJob("/api/jobs", { url, targetLanguage: f.lang.value, sourceLanguage: spokenCodes() }, { into: out });
   }, "primary");
   const card = el("section", { className: "card preview", ariaLabel: "Video to translate" }, text, go);
   if (video.thumbnail) {
@@ -576,6 +624,7 @@ async function startJob(path, body, { into, stages }) {
   clearPreview();
   checkButton.disabled = true;
   controller = new AbortController();
+  syncWatch(); // the video being watched may have just been cleared
   setStatus("Starting…");
   let tracker = null;
   try {
@@ -604,6 +653,7 @@ async function startJob(path, body, { into, stages }) {
     tracker.finish();
     setStatus(result.video?.title ?? "Done");
     into.replaceChildren(renderResult(result));
+    syncWatch();
     if (result.history?.saved) loadHistory();
   } catch (err) {
     const message = errorText(err);
@@ -639,16 +689,9 @@ function renderResult(result) {
 
   const sharing = createSharing(result);
   const embed = embedOf(result.video?.webpageUrl ?? result.url);
-  if (embed) {
-    // The player loads only when asked for, as its site can then see the visit.
-    const watch = button("Watch", () => {
-      const player = createWatch(embed, transcript, result.video?.title);
-      list.before(player.element);
-      player.start();
-      watch.remove();
-    }, "small");
-    downloads.append(watch);
-  }
+  let player = null;
+  const watch = button("Watch", () => (player ? closeWatch() : openWatch(result.id)), "small");
+  if (embed) downloads.append(watch);
   downloads.append(sharing.open);
   const savedUntil = result.history?.saved ? result.history.expiresAt : result.expiresAt;
   const note = el("p", { className: "note", textContent: savedUntil
@@ -657,6 +700,21 @@ function renderResult(result) {
       ? "This one couldn't be saved to your history. Download or copy it before leaving this page."
       : "Your plan doesn't save translations. Download or copy them before leaving this page." });
   const section = el("section", { className: "card result" }, el("div", { className: "toolbar" }, picker, downloads), sharing.panel, list, translateAgain(result, () => section), note);
+  section.dataset.id = result.id;
+  // The player loads only when asked for, as its site can then see the visit.
+  if (embed) section.setWatching = (on) => {
+    if (on === Boolean(player)) return;
+    watch.textContent = on ? "Close video" : "Watch";
+    if (on) {
+      player = createWatch(embed, transcript, result.video?.title);
+      list.before(player.element);
+      player.start();
+    } else {
+      player.element.remove();
+      player = null;
+      transcript.onSeek(null);
+    }
+  };
   return section;
 }
 

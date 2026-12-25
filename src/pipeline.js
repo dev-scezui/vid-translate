@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { capVideoSec, config, PACK_MAX_VIDEO_SEC } from "./config.js";
+import { languageNames } from "./lib/languages.js";
 import { publicError, publicWarning } from "./lib/publicMessages.js";
 import { activeModels } from "./models.js";
 import { downloadMedia, getVideoInfo } from "./services/download.js";
@@ -34,9 +35,11 @@ setInterval(() => {
 /**
  * Check that the user has minutes left (throws 402 if not), then queue the job.
  * @param {object} user
- * @param {{url: string|null, targetLanguage: string, sourceLanguage: string|null, from?: object}} input
+ * @param {{url: string|null, targetLanguage: string, languages?: string[], sourceLanguage?: string|null, from?: object}} input
+ *   `languages` are the ISO-639-1 codes the video is said to be spoken in, if any.
  *   `from` translates an earlier job's transcript into another language instead of
- *   processing the video again: { jobId, video, durationSec, segments }.
+ *   processing the video again: { jobId, video, durationSec, segments }. Its language
+ *   is `sourceLanguage`, by name.
  * @param {{onStatus?: (status: string, info?: object) => void, onProgress?: (progress: object) => void, signal?: AbortSignal}} hooks
  *   onStatus fires when a stage starts. onProgress reports movement within it:
  *   { stage, fraction?: number|null, detail?: string, warning?: string }.
@@ -79,7 +82,7 @@ function pump() {
 
 async function runJob(job) {
   const dir = path.join(config.tmpDir, job.id);
-  const { url, targetLanguage, sourceLanguage, from } = job.input;
+  const { url, targetLanguage, languages = [], from } = job.input;
   const { signal } = job;
   let stage = "queued";
   const step = async (status, meta = {}) => {
@@ -101,7 +104,7 @@ async function runJob(job) {
       // Another language for an earlier job's transcript: only the translation runs again.
       video = { ...from.video };
       await claimLength(job, from.durationSec ?? 0);
-      transcript = { language: sourceLanguage, segments: from.segments };
+      transcript = { language: job.input.sourceLanguage, segments: from.segments };
       await step("translating", { video });
     } else {
       await step("fetching_info");
@@ -127,22 +130,24 @@ async function runJob(job) {
       await step("transcribing", { video });
       const { maxBytes, maxSec } = uploadLimits(transcriber.provider);
       const chunks = await splitForUpload(audio, dir, maxBytes, audioSec, signal, { maxSec });
-      transcript = await transcribe(chunks, { transcriber, language: sourceLanguage ?? undefined, signal, onProgress });
+      transcript = await transcribe(chunks, { transcriber, languages, signal, onProgress });
 
       await step("translating");
     }
 
+    // What the user said is spoken, otherwise what the transcriber heard.
+    const sourceLanguage = languageNames(languages) ?? transcript.language;
     const segments = await translateSegments(transcript.segments, {
       translator,
       targetLanguage,
-      sourceLanguage: sourceLanguage ?? transcript.language ?? undefined,
+      sourceLanguage: sourceLanguage ?? undefined,
       video: { title: video.title, uploader: video.uploader, description },
       signal,
       onProgress,
     });
 
     if (signal?.aborted) throw Object.assign(new Error("Cancelled: the client disconnected"), { expected: true });
-    const result = { id: job.id, video, sourceLanguage: transcript.language, targetLanguage, segments };
+    const result = { id: job.id, video, sourceLanguage, targetLanguage, segments };
     await updateJob(job.id, { status: "done", finished_at: new Date().toISOString() });
 
     // Plans with history keep a copy. A failed save doesn't fail the job.

@@ -1,21 +1,23 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { sessionFromRequest } from "./adminSession.js";
 import { requireAdmin } from "./auth.js";
 import { config } from "./config.js";
-import { addPageView, getAnalytics, purgeOldPageViews } from "./store.js";
+import { addPageView, getAnalytics, getVisitors, purgeOldPageViews } from "./store.js";
 
 /*
  * Site analytics, without cookies or a third party. Each public page loads
  * public/visit.js, which reports the view to POST /api/visit. The admin dashboard
  * reads the sums from GET /api/admin/analytics.
  *
- * Visitors are told apart by a one-way code of their IP address and browser. Its
- * key changes at midnight UTC, so a code can't be linked to the next day's, and
- * neither the IP address nor the browser string is stored.
+ * Visitors are counted by a one-way code of their IP address and browser, whose
+ * key changes at midnight UTC. The IP address is also stored, for the dashboard's
+ * list of visitors, and erased after 30 days (purge_old_page_views). The browser
+ * string isn't stored. public/privacy.html says all this: keep it true.
  */
 export const analyticsRouter = express.Router();
 
@@ -41,14 +43,21 @@ export function visitorCode(ip, userAgent, now = new Date()) {
   return crypto.createHmac("sha256", dayKey).update(`${ip}\0${userAgent}`).digest("base64url").slice(0, 22);
 }
 
+/** An address as it's stored: IPv4 in its usual form (Node may give ::ffff:192.0.2.1), or null if it isn't one. */
+export function storedIp(ip) {
+  const address = String(ip ?? "").replace(/^::ffff:(?=\d+\.)/i, "").replace(/%.*$/, "");
+  return net.isIP(address) ? address : null;
+}
+
 /**
  * What to store for a reported view, or null if it isn't one of the site's pages.
  * body: { path, source?: utm_source, referrer?: host, internal?: boolean }
  */
 export function readVisit(body) {
   const text = (value) => (typeof value === "string" ? value.trim().toLowerCase() : "");
-  // Shared links count together as "/w": which one was opened isn't recorded.
-  const page = typeof body?.path === "string" && /^\/w\/[\w-]{16}$/.test(body.path) ? "/w" : body?.path;
+  // Shared links count together as "/w", and /watch/<id> as the home page, which it is: which one was opened isn't recorded.
+  const reported = typeof body?.path === "string" ? body.path : "";
+  const page = /^\/w\/[\w-]{16}$/.test(reported) ? "/w" : /^\/watch\/[0-9a-f-]{36}$/i.test(reported) ? "/" : reported;
   if (page !== "/w" && !PAGES.has(page)) return null;
   const campaign = text(body.source).replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 60);
   const referrer = text(body.referrer).replace(/^www\./, "");
@@ -84,17 +93,30 @@ analyticsRouter.post("/api/visit", (req, res) => {
   if (sessionFromRequest(req)) return; // the admin's own visits
   const visit = readVisit(req.body);
   if (!visit || tooMany(req.ip)) return;
-  addPageView({ ...visit, visitor: visitorCode(req.ip, userAgent), device: deviceOf(userAgent) }).catch(logFailure);
+  addPageView({ ...visit, visitor: visitorCode(req.ip, userAgent), ip: storedIp(req.ip), device: deviceOf(userAgent) }).catch(logFailure);
 });
 
-/** GET /api/admin/analytics?days=30 -> totals, the previous period's totals, daily counts and top lists. */
+const missingFunction = (err) => err.code === "PGRST202"; // PostgREST: no such function
+
+/**
+ * GET /api/admin/analytics?days=30 -> totals, the previous period's totals, daily
+ * counts, top lists, and `visitors`: the latest IP addresses (null until the
+ * visitor_ips migration has run).
+ */
 analyticsRouter.get("/api/admin/analytics", requireAdmin, async (req, res) => {
   res.set("Cache-Control", "no-store");
   const days = Math.min(180, Math.max(1, Math.trunc(Number(req.query.days)) || 30));
   try {
-    res.json(await getAnalytics(days));
+    const [sums, visitors] = await Promise.all([
+      getAnalytics(days),
+      getVisitors(days).catch((err) => {
+        if (!missingFunction(err)) throw err;
+        return null;
+      }),
+    ]);
+    res.json({ ...sums, visitors });
   } catch (err) {
-    if (err.code !== "PGRST202") throw err; // PostgREST: no such function
+    if (!missingFunction(err)) throw err;
     res.status(503).json({ error: "The database has no analytics yet. Run the latest migration (supabase db push)." });
   }
 });

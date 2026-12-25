@@ -24,7 +24,8 @@ function parseProgress(line) {
 }
 
 function baseArgs() {
-  const args = ["--no-playlist", "--no-warnings"];
+  // YouTube needs a JavaScript runtime for some of its sources, and yt-dlp only looks for Deno by itself.
+  const args = ["--no-playlist", "--no-warnings", "--js-runtimes", `node:${process.execPath}`];
   // Some platforms (Instagram, Facebook) rate-limit or require a session for
   // anonymous requests; a Netscape cookies.txt helps there.
   if (process.env.YT_DLP_COOKIES) args.push("--cookies", process.env.YT_DLP_COOKIES);

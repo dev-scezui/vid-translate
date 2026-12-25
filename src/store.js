@@ -281,6 +281,9 @@ export const addPageView = (view) => q(supabase.from("page_views").insert(view))
 /** Visits, sign-ups and jobs over the last `days` days, summed up in Postgres. */
 export const getAnalytics = (days) => q(supabase.rpc("get_analytics", { p_days: days }));
 
+/** The IP addresses seen most recently: [{ ip, views, lastSeen, device, source }]. */
+export const getVisitors = (days) => q(supabase.rpc("get_visitors", { p_days: days }));
+
 export const purgeOldPageViews = () => q(supabase.rpc("purge_old_page_views"));
 
 // ---- Models (admin dashboard) ------------------------------------------------

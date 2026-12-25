@@ -39,7 +39,7 @@ export function createTranscript(result) {
   return {
     picker, list, track,
     endSec: Math.max(0, ...result.segments.map((s) => s.end)),
-    /** Turn the timestamps into buttons that call `fn` with a time in seconds. */
+    /** Turn the timestamps into buttons that call `fn` with a time in seconds, or back into text if it's null. */
     onSeek(fn) { seek = fn; draw(); },
     /** Mark the line being said at `sec`, and keep it in view unless the pointer is over the list. */
     follow(sec) {

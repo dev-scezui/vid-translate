@@ -97,15 +97,18 @@ A page that shows how the site is used and chooses which models translate and tr
 - **Visits:** visitors, page views, pages, devices, and the sites visitors come from. Add `?utm_source=newsletter` to a link you share to see it listed by that name.
 - **Use:** sign-ups, active users, finished translations and minutes of video, target languages, video sites, why translations failed, and accounts by plan.
 
-Visits are counted by `public/visit.js` and stored in the `page_views` table for 400 days, without cookies or another company's service. Visitors are told apart by a one-way code of their IP address and browser that changes every day, so someone who comes back on another day counts again. Two people with the same address and browser count as one. Bots aren't counted, nor is a browser that is signed in to the dashboard. The numbers start when the `analytics` migration and this version are both live; sign-ups and translations go back to the beginning.
+Visits are counted by `public/visit.js` and stored in the `page_views` table for 400 days, without cookies or another company's service. Visitors are counted by a one-way code of their IP address and browser that changes every day, so someone who comes back on another day counts again. Two people with the same address and browser count as one. Bots aren't counted, nor is a browser that is signed in to the dashboard. The numbers start when the `analytics` migration and this version are both live; sign-ups and translations go back to the beginning.
+
+**Visitors by IP address** lists the 100 addresses seen most recently, with their last visit, device, source and page views. Run the `visitor_ips` migration before you deploy this version: without it, visits aren't recorded. Addresses are personal data in many countries, so they're erased after 30 days, and the [privacy policy](public/privacy.html) says so.
 
 **Behind a reverse proxy, set `TRUST_PROXY`** to the number of proxies in front of the server (usually `1`). Otherwise every visitor seems to come from the proxy's address, and visitors with the same browser are counted as one. Leave it unset if the server is reached directly: anyone could then make up an address.
 
-**Models.** For each task (translation and transcription), the dashboard lists the models you can switch between. They're rows in the `models` table.
+**Models.** For each task (translation and transcription), the dashboard shows the model in use and the others you can switch to. They're rows in the `models` table.
 
-- **Use** makes a model the one new jobs get. Every server picks up the switch within 30 seconds; a job that is already running finishes on the model it started with.
-- **Check** asks the provider whether it accepts the key and offers that model. It only reads the provider's model list, so nothing is billed.
-- **Add** takes any model id the provider offers. A translation model can also have a reasoning effort (`low`, `medium`, `high`); leave it empty for the model's default.
+- **Use this model** makes a model the one new jobs get. Every server picks up the switch within 30 seconds; a job that is already running finishes on the model it started with.
+- **Test** asks the provider whether it accepts the key and offers that model. It only reads the provider's model list, so nothing is billed.
+- **Thinking level** is a translation model's reasoning effort: low, medium, high or the model's default. It's saved as soon as you change it. For any other level a model takes, use the [API](#admin-endpoints).
+- **Add a model that isn't listed** takes any model id the provider offers, and tests it once it's added.
 - API keys stay in `.env`. A model whose provider has no key can't be chosen.
 
 **Before you choose a model** for a task, the server behaves as it did before: it uses the older `.env` settings if they're set (`TRANSLATE_PROVIDER`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `GEMINI_MODEL`, `GEMINI_REASONING_EFFORT`, `TRANSCRIBE_PROVIDER`, `GEMINI_TRANSCRIBE_MODEL`). Otherwise it translates with Claude when its key is set (Gemini when only Gemini's is) and transcribes with Groq's `whisper-large-v3-turbo`. Once you choose a model, those settings no longer apply, and the server says at startup which ones you can delete. Until the `models` migration has run, jobs use these defaults too.
@@ -126,6 +129,14 @@ Behind a reverse proxy, set `TRUST_PROXY`. Without it every request seems to com
 
 Whisper's segment times are loose: a segment can start during the silence before it and run up to 30 seconds. The app also asks for word timestamps and re-cuts the text at pauses and sentence ends. The text, with its punctuation, still comes from the segments, and the words supply only the timing. A segment whose words don't match its text keeps Whisper's timing, and so does every segment if the server returns no word timestamps.
 
+## Videos that mix languages
+
+A transcriber can leave out the lines in one of the languages, and lines that aren't transcribed can't be translated. Saying which languages are spoken, under **Spoken in the video** on the page or with `sourceLanguage` in the API, may help:
+
+- **Gemini** gets all of them as `language_codes`. If one isn't on [Google's list](https://ai.google.dev/gemini-api/docs/transcribe#supported-languages), none are sent and it detects the languages itself.
+- **Whisper** takes only one language, so with several it gets none and detects one itself. Choose Gemini for these videos.
+- The translator is told the languages too.
+
 ## Speakers and overlapping dialog
 
 Whisper writes a single stream of text, so when two people talk at once, their lines get mixed or one is lost. Choose `gemini-3.5-transcribe` for transcription in the [admin dashboard](#admin-dashboard) (with `GEMINI_API_KEY` set). It labels who is speaking:
@@ -133,7 +144,8 @@ Whisper writes a single stream of text, so when two people talk at once, their l
 - Lines that two people say at the same time, or trade in quick succession, share one subtitle cue, each starting with a dash. This applies to `.srt`, `.vtt`, `.txt` and the web UI.
 - Each JSON segment also has a `speaker` label. Labels only tell voices apart; they can be wrong, and they don't carry over between parts of a long video.
 - Google's documentation doesn't say how overlapping speech is handled, so check the results on your own videos. It marks telling apart three or more speakers as experimental.
-- Audio longer than 25 minutes is split into parts. The `sourceLanguage` hint isn't sent to the transcriber, and without one the result's `sourceLanguage` is `null`.
+- Audio longer than 14 minutes is split into parts, because `gemini-transcribe-1` labels speakers in at most 15 minutes of audio.
+- Without a `sourceLanguage` hint, the result's `sourceLanguage` is `null`.
 - The privacy note under [Translation provider](#translation-provider) applies to the audio too: on the free tier, Google uses it to improve its products.
 
 ## Translation provider
@@ -324,7 +336,7 @@ The browser loads the thumbnail straight from the video's site. If the site does
 ```
 
 - `targetLanguage`: optional, defaults to `"English"`. Any language name works.
-- `sourceLanguage`: optional ISO-639-1 hint. Leave it out to auto-detect.
+- `sourceLanguage`: optional hint for the languages spoken in the video: an ISO-639-1 code, or a list of up to 3 when it mixes languages, such as `["en", "tl"]` for English and Filipino. Leave it out to auto-detect. The result's `sourceLanguage` then gives them by name. See [Videos that mix languages](#videos-that-mix-languages).
 
 The result comes back on this same request, in one of three ways:
 
@@ -400,7 +412,7 @@ Items expire after the plan's `history_days`, and every server deletes expired i
 
 ### Shared links
 
-**Share** on a result creates a link such as `/w/Zk3…`, on any plan. Anyone who has it can watch the video with its subtitles, without signing in. **Watch** on a result does the same privately, without storing anything.
+**Share** on a result creates a link such as `/w/Zk3…`, on any plan. Anyone who has it can watch the video with its subtitles, without signing in. **Watch** on a result does the same privately, without storing anything. It has its own address, `/watch/<job id>`, so the browser's Back button (or **Close video**) returns to the translation alone. Only its owner can open that address, and only while the translation is in their history.
 
 - **YouTube, Vimeo, TikTok and Facebook:** the video plays in its own site's player, and the subtitles follow it below the player (YouTube's rules don't allow anything on top). Clicking a timestamp jumps there. **Full screen** takes the subtitles along, except in browsers that can't do that, such as Safari on iPhone. Facebook links must be to a video or reel, not a post.
 - **Instagram, Threads and X:** these embed the whole post and don't say how far its video is, so the subtitles run on a timer. The user plays the video, presses **Start subtitles**, and lines them up with **−0.5s**, **+0.5s** or by clicking the line they hear. Instagram shows some posts only as a preview that opens Instagram.
@@ -432,7 +444,7 @@ These need `Authorization: Bearer $ADMIN_TOKEN`, or a signed-in admin dashboard 
 - `POST /api/admin/users/:id/plan` with `{ "plan": "pro" }` changes a user's plan.
 - `DELETE /api/admin/shares/:id` takes down a [shared link](#shared-links).
 - `GET /api/admin/health` reports whether each service works (see [Health check](#health-check)). Returns `503` if any check fails.
-- `GET /api/admin/analytics?days=30` returns what the dashboard's Analytics view shows, for up to 180 days.
+- `GET /api/admin/analytics?days=30` returns what the dashboard's Analytics view shows, including visitors' IP addresses, for up to 180 days.
 - `GET /api/admin/models` lists the models, which one each task uses now and where that choice comes from (`inUse.<task>.source`: `dashboard`, `default` or `locked`), and which providers have a key.
 - `POST /api/admin/models` with `{ "task": "translation", "provider": "gemini", "model": "gemini-3.6-flash", "effort": "medium" }` adds a model. `task` is `translation` (providers `claude`, `gemini`, `groq`) or `transcription` (`whisper`, `gemini`); `effort` is optional and only for translation.
 - `POST /api/admin/models/:id/activate` makes new jobs use that model. `409` if its provider has no key, or for transcription while `TRANSCRIBE_MODEL` is set.
@@ -488,7 +500,7 @@ See `.env.example`. The main settings:
 - **Threads** isn't supported by yt-dlp, so `src/services/threads.js` reads the post's public page itself. If the post has no video of its own, it takes the one from a post it attaches, quotes or reposts. If Threads changes its pages, this is the file to fix.
 - **Error messages** shown to users don't name the tools or models behind the site (`src/lib/publicMessages.js`). The full error is in the server log and under **Why translations failed** in the admin dashboard. Links that already fail in the web UI's check (`POST /api/preview`) never become jobs, so they aren't listed there.
 - **Only public videos.** Instagram and Facebook sometimes block anonymous downloads from server or datacenter IPs. If they fail, set `YT_DLP_COOKIES`.
-- **Long audio** is split into chunks, and timestamps are re-based across them: 10-minute chunks to stay under Whisper's 25 MB upload limit, or 25-minute chunks for Gemini's length limit.
+- **Long audio** is split into chunks, and timestamps are re-based across them: 10-minute chunks to stay under Whisper's 25 MB upload limit, or 14-minute chunks for Gemini's length limit.
 - **Video descriptions** go to the translation provider with the transcript (only the first 1,000 characters) and are never stored. The title, uploader and duration are kept with the job, as before.
 - **Short subtitle cues** stay on screen for at least 0.8 seconds, unless the next cue starts sooner.
 - **SSRF protection:** only public `http(s)` URLs are accepted, and hosts that resolve to private or loopback addresses are rejected.
