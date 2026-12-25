@@ -39,7 +39,7 @@ export async function translateSegments(segments, { translator, targetLanguage, 
     reported = lines;
     onProgress({
       fraction: total ? lines / total : null,
-      detail: `${lines} of ${total} lines` + (lines ? "" : ` · waiting for ${translator.model}`),
+      detail: `${lines} of ${total} lines`,
     });
   }
 
@@ -58,7 +58,7 @@ export async function translateSegments(segments, { translator, targetLanguage, 
   // The parts of a long video are translated at the same time, each seeing only
   // its own lines. Notes from the whole transcript keep their choices the same.
   if (chunks.length > 1) {
-    onProgress({ fraction: null, detail: `Reading the whole transcript first · waiting for ${translator.model}` });
+    onProgress({ fraction: null, detail: "Reading the whole transcript first" });
     opts.notes = await writeNotes(indexed, opts).catch((err) => {
       if (opts.signal.aborted) throw err;
       onProgress({ warning: `Translating without notes on the whole video: ${err.message}` });

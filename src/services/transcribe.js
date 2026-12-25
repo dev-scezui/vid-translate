@@ -122,7 +122,7 @@ export async function transcribe(chunks, { transcriber, language, signal, onProg
     // The API reports nothing while it works, so progress moves once per chunk.
     onProgress({
       fraction: chunks.length > 1 ? i / chunks.length : null,
-      detail: `Waiting for ${model}` + (chunks.length > 1 ? ` · part ${i + 1} of ${chunks.length}` : ""),
+      detail: chunks.length > 1 ? `Listening to part ${i + 1} of ${chunks.length}` : "Listening to the audio",
     });
     const res = await callWithRetry(
       (attempt) =>

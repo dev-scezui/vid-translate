@@ -59,7 +59,7 @@ export async function transcribe(chunks, { model, signal, onProgress = () => {} 
   for (const [i, { file, offsetSec, durationSec }] of chunks.entries()) {
     onProgress({
       fraction: chunks.length > 1 ? i / chunks.length : null,
-      detail: `Waiting for ${model}` + (chunks.length > 1 ? ` · part ${i + 1} of ${chunks.length}` : ""),
+      detail: chunks.length > 1 ? `Listening to part ${i + 1} of ${chunks.length}` : "Listening to the audio",
     });
     const audio = await fs.readFile(file);
     const uploaded = await callWithRetry((attempt) => upload(audio, origin, attempt.signal), retry);

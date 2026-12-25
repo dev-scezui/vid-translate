@@ -348,7 +348,7 @@ A comment line is sent every 5 seconds so proxies keep the connection open. The 
 
 **What each progress bar measures:** downloading counts bytes, extracting audio counts seconds converted, translating counts lines as the model streams them, and transcribing counts the parts of long audio (a single-part file has no percentage, because the API reports nothing while it works). Reading the link has no percentage either.
 
-Calls to the transcription and translation APIs are retried when they are rate-limited, overloaded or silent for too long, and each retry is reported. If a quota is used up (for example a daily free-tier limit), the job fails at once with that message.
+Calls to the transcription and translation APIs are retried when they are rate-limited, overloaded or silent for too long, and each retry is reported. If a quota is used up (for example a daily free-tier limit), the job fails at once and says when to try again, if the service gave a time.
 
 If the client disconnects before the result is ready, the job is cancelled and its minutes are refunded. Since nothing is stored, a dropped connection loses the result, so long videos are safer over the event stream. If a job fails, you get `422` with the error, and its minutes are refunded.
 
@@ -446,6 +446,8 @@ See `.env.example`. The main settings:
 
 ## Notes
 
+- **Threads** isn't supported by yt-dlp, so `src/services/threads.js` reads the post's public page itself. If the post has no video of its own, it takes the one from a post it attaches, quotes or reposts. If Threads changes its pages, this is the file to fix.
+- **Error messages** shown to users don't name the tools or models behind the site (`src/lib/publicMessages.js`). The full error is in the server log and under **Why translations failed** in the admin dashboard.
 - **Only public videos.** Instagram and Facebook sometimes block anonymous downloads from server or datacenter IPs. If they fail, set `YT_DLP_COOKIES`.
 - **Long audio** is split into chunks, and timestamps are re-based across them: 10-minute chunks to stay under Whisper's 25 MB upload limit, or 25-minute chunks for Gemini's length limit.
 - **Video descriptions** go to the translation provider with the transcript (only the first 1,000 characters) and are never stored. The title, uploader and duration are kept with the job, as before.

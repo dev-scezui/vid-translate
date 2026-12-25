@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { capVideoSec, config, PACK_MAX_VIDEO_SEC } from "./config.js";
+import { publicError, publicWarning } from "./lib/publicMessages.js";
 import { activeModels } from "./models.js";
 import { downloadMedia, getVideoInfo } from "./services/download.js";
 import { extractAudio, getDuration, splitForUpload } from "./services/audio.js";
@@ -89,13 +90,13 @@ async function runJob(job) {
   };
   const onProgress = (progress) => {
     if (progress.warning) console.warn(`[job ${job.id}] ${progress.warning}`);
-    job.onProgress({ stage, ...progress });
+    job.onProgress({ stage, ...progress, ...(progress.warning && { warning: publicWarning(progress.warning) }) });
   };
 
   try {
     // Looked up once, so the whole job uses the same models even if the admin switches mid-way.
     const { translation: translator, transcription: transcriber } = await activeModels();
-    let video, description, transcript;
+    let video, description, mediaUrl, transcript;
     if (from) {
       // Another language for an earlier job's transcript: only the translation runs again.
       video = { ...from.video };
@@ -104,12 +105,12 @@ async function runJob(job) {
       await step("translating", { video });
     } else {
       await step("fetching_info");
-      // The description only helps the translator; it isn't stored with the job.
-      ({ description, ...video } = await getVideoInfo(url, signal));
+      // The description only helps the translator, and mediaUrl the download; they aren't stored with the job.
+      ({ description, mediaUrl, ...video } = await getVideoInfo(url, signal));
       if (video.durationSec != null) await claimLength(job, video.durationSec);
 
       await step("downloading", { video });
-      const media = await downloadMedia(url, dir, signal, onProgress);
+      const media = await downloadMedia(mediaUrl ?? url, dir, signal, onProgress);
 
       await step("extracting_audio");
       const mediaSec = video.durationSec ?? (await getDuration(media).catch(() => 0));
@@ -157,11 +158,13 @@ async function runJob(job) {
     job.resolve(result);
   } catch (err) {
     const cancelled = signal?.aborted;
-    const message = cancelled ? "Cancelled: the client disconnected" : err.message;
+    const message = cancelled ? "Cancelled: the client disconnected" : publicError(err, stage);
     const expected = err.expected || err.status === 402; // 402: no minutes left
     if (!expected && !cancelled) console.error(`[job ${job.id}]`, err);
     // Status 'error' refunds the job's minutes (they no longer count against the quota).
-    await updateJob(job.id, { status: "error", error: message, finished_at: new Date().toISOString() }).catch((e) =>
+    // The admin dashboard shows the stored error with its cause; users only ever get its first line.
+    const error = message === err.message || cancelled ? message : `${message}\n${err.message}`;
+    await updateJob(job.id, { status: "error", error, finished_at: new Date().toISOString() }).catch((e) =>
       console.error(`[job ${job.id}] could not record failure:`, e),
     );
     job.reject(Object.assign(new Error(message), { status: 422 }));

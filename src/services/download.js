@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
 import { run } from "../lib/exec.js";
+import { getThreadsVideo, threadsPostCode } from "./threads.js";
 
 const PROGRESS_PREFIX = "vt-progress ";
 const PROGRESS_TEMPLATE = `download:${PROGRESS_PREFIX}${["downloaded_bytes", "total_bytes", "total_bytes_estimate", "speed", "fragment_index", "fragment_count"]
@@ -30,8 +31,13 @@ function baseArgs() {
   return args;
 }
 
-/** Fetch metadata without downloading (title, duration, platform, description). */
+/**
+ * Fetch metadata without downloading (title, duration, platform, description).
+ * `mediaUrl` is set when the video must be downloaded from there instead of `url`.
+ */
 export async function getVideoInfo(url, signal) {
+  const threadsCode = threadsPostCode(url);
+  if (threadsCode) return getThreadsVideo(threadsCode, signal);
   const out = await run(config.ytDlpPath, [...baseArgs(), "--dump-single-json", url], { timeoutMs: 2 * 60 * 1000, signal });
   const info = JSON.parse(out);
   return {

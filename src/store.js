@@ -103,11 +103,14 @@ export const chargeMinutes = (jobId, seconds) =>
 export const updateJob = (id, patch) =>
   q(supabase.from("jobs").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id));
 
-export const getJobForUser = (id, userId) =>
-  q(supabase.from("jobs").select(JOB_COLUMNS).eq("id", id).eq("user_id", userId).maybeSingle());
+/** A job as its user sees it: only the first line of an error is meant for them (see pipeline.js). */
+const forUser = (job) => job && { ...job, error: job.error?.split("\n")[0] ?? null };
 
-export const listJobsForUser = (userId, limit = 20) =>
-  q(supabase.from("jobs").select(JOB_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit));
+export const getJobForUser = async (id, userId) =>
+  forUser(await q(supabase.from("jobs").select(JOB_COLUMNS).eq("id", id).eq("user_id", userId).maybeSingle()));
+
+export const listJobsForUser = async (userId, limit = 20) =>
+  (await q(supabase.from("jobs").select(JOB_COLUMNS).eq("user_id", userId).order("created_at", { ascending: false }).limit(limit))).map(forUser);
 
 /** Fail (and so refund) jobs whose server died mid-run. Safe to call from every instance. */
 export const failStaleJobs = () => q(supabase.rpc("fail_stale_jobs"));
