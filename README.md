@@ -164,7 +164,7 @@ Every request to `/api/jobs` needs a signed-in user. Each user is on a plan, and
 
 | Plan | Minutes of video per month | Longest video | History | Ads |
 |---|---|---|---|---|
-| `free` (the default for new accounts) | 15 | 3 min | kept 30 days | yes, once [set up](#ads-free-plan) |
+| `free` (the default for new accounts) | 15 | 15 min (the whole month's minutes) | kept 30 days | yes, once [set up](#ads-free-plan) |
 | `pro` | 300 | 30 min | kept 90 days | no |
 | `business` | 1,200 | 2 h, once `MAX_DURATION_SEC` allows it (1 h by default) | kept 365 days | no |
 
@@ -299,7 +299,7 @@ Public. Returns `{ supabaseUrl, supabaseAnonKey, ads, payments }`. A client need
 
 ### `GET /api/me`
 
-Shows your plan and usage: `used` (translations this month, not a limit), `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
+Shows your plan and usage: `used` (translations this month, not a limit), `monthlyMinutes`, `minutesRemaining`, `packMinutes`, `secondsRemaining` and `packSeconds` (the same two balances, to the second), `maxVideoSec`, `minutesProcessed` (finished jobs only), `resetsAt`, and `showAds` (whether this plan shows ads).
 
 ### `GET /api/plans`
 

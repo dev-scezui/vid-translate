@@ -129,7 +129,7 @@
       <section aria-labelledby="questions">
         <h2 id="questions">Questions</h2>
         <h3>Is it free?</h3>
-        <p>Yes. You get 15 minutes of video each month, for videos up to 3 minutes long. The minutes reset on the 1st. A translation that fails doesn't use any.</p>
+        <p>Yes. You get 15 minutes of video each month, to use on one long video or several short ones. The minutes reset on the 1st. A translation that fails doesn't use any.</p>
         <h3>Can I download the video?</h3>
         <p>No. You get text: a transcript and its translation. We process the video's sound on our server and delete the files when the job ends. The video stays on its own site.</p>
         <h3>Which links work?</h3>
@@ -164,9 +164,15 @@ try { localStorage.removeItem("vt_api_key"); } catch {} // left over from API-ke
 let account = null; // { id, email } while signed in
 const accountEl = document.getElementById("account"), signin = document.getElementById("signin");
 const noticeEl = document.getElementById("notice");
+/** 17384.7 -> "289:44". Minutes keep counting past 60, as plans are sold in minutes. */
+const minSec = (sec) => { const t = Math.floor(sec + 1e-6); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 function showUsage(u) {
   const sub = u.subscription;
-  let line = `${Math.floor(u.minutesRemaining)}/${u.monthlyMinutes} minutes left this month${u.packMinutes > 0 ? ` + ${Math.floor(u.packMinutes)} pack minutes` : ""} · videos up to ${Math.round(u.maxVideoSec / 60)} min`;
+  // The seconds are missing until the usage_seconds migration has run.
+  const left = u.secondsRemaining ?? u.minutesRemaining * 60, pack = u.packSeconds ?? u.packMinutes * 60;
+  let line = `${minSec(left)} of ${minSec(u.monthlyMinutes * 60)} minutes left this month${pack > 0 ? ` + ${minSec(pack)} pack minutes` : ""}`;
+  // Only worth saying when it's the length limit, not the minutes left, that would stop a video.
+  if (u.maxVideoSec < left + pack) line += ` · videos up to ${Math.round(u.maxVideoSec / 60)} min`;
   if (sub?.cancelAtPeriodEnd && sub.currentPeriodEnd) line += ` · ends ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`;
   accountEl.replaceChildren(el("span", { className: "chip", textContent: `${u.planName} plan` }), el("span", { textContent: `${account?.email} · ${line}` }));
   if (payments && sub?.status === "past_due") accountEl.append(el("a", { href: "/billing", textContent: "Payment failed: update your card" }));
